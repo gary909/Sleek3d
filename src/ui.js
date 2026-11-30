@@ -561,7 +561,7 @@ export function createSettingsPanel({ settings, onUpdate }) {
 // `data-tip` attribute gets one; an optional `data-key` renders a shortcut chip.
 export function initTooltips() {
   const tip = document.getElementById('tooltip');
-  if (!tip) return;
+  if (!tip) return { showAll() {}, hideAll() {} };
 
   // Convert existing native `title` tooltips into data-tip (+ parsed shortcut).
   document.querySelectorAll('[title]').forEach((el) => {
@@ -593,6 +593,7 @@ export function initTooltips() {
 
   let timer = null;
   let current = null;
+  let allShown = false; // "show every tip at once" mode, driven by the ? button
 
   const hide = () => {
     clearTimeout(timer);
@@ -630,11 +631,165 @@ export function initTooltips() {
   };
 
   const activate = (el) => {
+    if (allShown) return; // every tip is already on screen
     current = el;
     clearTimeout(timer);
     tip.hidden = true;
     timer = setTimeout(() => show(el), 1000);
   };
+
+  // ---- "show every tip" mode ------------------------------------------------
+  // The ? button pins one chip per visible control so the whole UI can be read
+  // without hovering each button. Each chip is placed on the freest side of its
+  // control and then stepped clear of the controls and chips already on screen,
+  // so a dense row fans out instead of stacking on top of itself.
+  const tipLayer = document.getElementById('tip-layer');
+
+  const rectsOverlap = (a, b) =>
+    a.left < b.left + b.w && a.left + a.w > b.left && a.top < b.top + b.h && a.top + a.h > b.top;
+
+  // Side panels get their tips on their outside edge, the bottom-left buttons
+  // above, and everything else (top bar, zoom row) below.
+  const sideFor = (el) => {
+    if (el.closest('#panel')) return 'left';
+    if (el.closest('#toolbar')) return 'right';
+    if (el.closest('#corner-buttons')) return 'above';
+    return 'below';
+  };
+
+  function buildAllTips() {
+    if (!tipLayer || !allShown) return;
+    tipLayer.textContent = '';
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const gap = 6;
+    const laneStep = 30; // one chip row plus a little air, so mixed heights never touch
+
+    // Hidden controls (collapsed shape list, empty inspector) measure zero and
+    // are skipped. Every visible control is an obstacle, so no tip covers one.
+    const controls = [];
+    const taken = [];
+    document.querySelectorAll('[data-tip]').forEach((el) => {
+      if (!el.dataset.tip) return;
+      const r = el.getBoundingClientRect();
+      const onScreen =
+        r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+      if (!onScreen) return;
+      taken.push({ left: r.left, top: r.top, w: r.width, h: r.height });
+      // One tip on the "Add shape" header covers the list, so the individual
+      // shape buttons are obstacles only - they get no chips of their own.
+      if (el.matches('#toolbar .shape')) return;
+      controls.push({ el, r });
+    });
+
+    // The help bar is not a control, but no tip may land on top of it either.
+    const notices = document.getElementById('bottom-notices');
+    if (notices && !notices.hidden) {
+      const nr = notices.getBoundingClientRect();
+      if (nr.width > 1 && nr.height > 1) {
+        taken.push({ left: nr.left, top: nr.top, w: nr.width, h: nr.height });
+      }
+    }
+
+    // Keep every tip on screen; only collisions are left to test.
+    const clamp = (box) => {
+      box.left = Math.min(Math.max(box.left, margin), Math.max(margin, vw - box.w - margin));
+      box.top = Math.min(Math.max(box.top, margin), Math.max(margin, vh - box.h - margin));
+      return box;
+    };
+    const fits = (box) => !taken.some((t) => rectsOverlap(box, t));
+
+    controls.forEach(({ el, r }) => {
+      const chip = document.createElement('span');
+      chip.className = 'tip-chip';
+      chip.textContent = el.dataset.tip;
+      if (el.dataset.key) {
+        const kbd = document.createElement('span');
+        kbd.className = 'kbd';
+        kbd.textContent = el.dataset.key;
+        chip.appendChild(kbd);
+      }
+      tipLayer.appendChild(chip);
+
+      const w = chip.offsetWidth;
+      const h = chip.offsetHeight;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      // Tips for the side panels line up along the panel edge rather than the
+      // individual control, which keeps the inspector's tips in one column.
+      const panel = el.closest('#panel');
+      const toolbar = el.closest('#toolbar');
+      const leftEdge = panel ? panel.getBoundingClientRect().left : r.left;
+      const rightEdge = toolbar ? toolbar.getBoundingClientRect().right : r.right;
+      const spots = {
+        below: { left: cx - w / 2, top: r.bottom + gap },
+        above: { left: cx - w / 2, top: r.top - gap - h },
+        right: { left: rightEdge + gap, top: cy - h / 2 },
+        left: { left: leftEdge - gap - w, top: cy - h / 2 },
+      };
+      const side = sideFor(el);
+      const order =
+        side === 'left' ? ['left', 'above', 'below', 'right']
+        : side === 'right' ? ['right', 'below', 'above', 'left']
+        : side === 'above' ? ['above', 'right', 'left', 'below']
+        : ['below', 'right', 'left', 'above'];
+
+      const primary = order[0];
+      // Walk a side outwards one lane at a time (down for the top bars, up for
+      // the bottom bar and the inspector), starting with the preferred side.
+      const trySide = (name, lanes) => {
+        const dir = name === 'above' || name === 'left' ? -1 : 1;
+        for (let i = 0; i < lanes; i++) {
+          const candidate = clamp({
+            left: spots[name].left,
+            top: spots[name].top + dir * laneStep * i,
+            w,
+            h,
+          });
+          if (fits(candidate)) return candidate;
+        }
+        return null;
+      };
+
+      let spot = trySide(primary, 24);
+      for (const other of order.slice(1)) {
+        if (!spot) spot = trySide(other, 8);
+      }
+      // Nothing free anywhere: leave it beside the control and accept overlap.
+      if (!spot) spot = clamp({ ...spots[primary], w, h });
+
+      chip.style.left = Math.round(spot.left) + 'px';
+      chip.style.top = Math.round(spot.top) + 'px';
+      taken.push(spot);
+    });
+  }
+
+  function showAllTips() {
+    if (!tipLayer) return;
+    allShown = true;
+    current = null;
+    hide();
+    tipLayer.hidden = false;
+    buildAllTips();
+  }
+
+  function hideAllTips() {
+    allShown = false;
+    if (!tipLayer) return;
+    tipLayer.hidden = true;
+    tipLayer.textContent = '';
+  }
+
+  window.addEventListener('resize', () => {
+    if (allShown) buildAllTips();
+  });
+
+  // The inspector and the shape list come and go with the selection, so re-place
+  // the chips after anything is clicked while tips are showing.
+  document.addEventListener('click', () => {
+    if (allShown) requestAnimationFrame(buildAllTips);
+  }, true);
 
   document.addEventListener('pointerover', (e) => {
     const el = e.target.closest('[data-tip]');
@@ -658,4 +813,6 @@ export function initTooltips() {
     current = null;
     hide();
   }, true);
+
+  return { showAll: showAllTips, hideAll: hideAllTips };
 }

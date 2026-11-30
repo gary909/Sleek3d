@@ -437,10 +437,33 @@ createSettingsPanel({ settings, onUpdate: updateSetting });
 // Help bar toggle (info icon to the right of the settings icon).
 const helpBtn = document.getElementById('help-btn');
 const helpBar = document.getElementById('help');
+const bottomNotices = document.getElementById('bottom-notices');
+const cornerButtons = document.getElementById('corner-buttons');
+
+// Filled in by initTooltips() once the tooltip layer exists at the end of setup.
+let helpTips = { showAll() {}, hideAll() {} };
+
+// On narrow windows the help pill would sit behind the bottom-left buttons
+// (they paint on top of it), so lift it above them. Cleared first every time so
+// the measurement is always taken in the un-raised position and can't flap.
+function positionHelp() {
+  if (!bottomNotices || !cornerButtons) return;
+  bottomNotices.classList.remove('raised');
+  if (!helpBar || helpBar.hidden) return;
+  const pill = helpBar.getBoundingClientRect();
+  const buttons = cornerButtons.getBoundingClientRect();
+  bottomNotices.classList.toggle('raised', pill.left < buttons.right + 8);
+}
+
 helpBtn.addEventListener('click', () => {
   helpBar.hidden = !helpBar.hidden;
   helpBtn.classList.toggle('active', !helpBar.hidden);
+  positionHelp();
+  // Same button turns every control's tooltip on, so the UI can be read at a glance.
+  if (helpBar.hidden) helpTips.hideAll();
+  else helpTips.showAll();
 });
+window.addEventListener('resize', positionHelp);
 
 const state = {
   shapes: [],
@@ -2812,7 +2835,7 @@ renderSnapOptions();
 ui.refresh();
 updateHistoryUI();
 ui.setClipboardState(false);
-initTooltips();
+helpTips = initTooltips();
 
 function animate() {
   requestAnimationFrame(animate);

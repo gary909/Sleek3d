@@ -15,8 +15,6 @@ More Font options / fonts
 
 More shapes / greebles? /
 
-Fix tool-tip popup from being hidden / show all tooltips?
-
 refine: 'show size on hover' stlying
 
 front panel designer mode?
@@ -30,6 +28,10 @@ ________________________________________
 DONE:
 
 Fix tool-tip popup from being hidden / show all tooltips?
+
+Show every tooltip at once when 'show controls' (?) is clicked
+
+Help bar lifts above the corner buttons on small screens
 
 ruler overlay
 
