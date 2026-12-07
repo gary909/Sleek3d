@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createReferenceImage, applyReferenceMaterial } from './reference.js';
+import { subtractGeometries } from './booleans.js';
 
 const SEGMENTS = 48;
 
@@ -55,6 +56,21 @@ function beveledConeProfile(r, h, b) {
 // bevel grows (the caller insets the profile and depth by the bevel).
 function extrudeOptions(depth, b) {
   return { depth, bevelEnabled: b > 0, bevelSize: b, bevelThickness: b, bevelSegments: 3 };
+}
+
+// Closed annular cross-section for hollow solids (tube/ring): the profile walks
+// the outer wall up, across the top ring, down the inner wall and back along the
+// bottom ring, so a lathe of it is watertight with flat ends - no CSG needed.
+function annulusProfile(rOuter, wall, h) {
+  const r = Math.max(0.1, rOuter);
+  const rIn = Math.max(0.05, r - Math.max(0.05, Math.min(wall, r * 0.95)));
+  return [
+    new THREE.Vector2(rIn, 0),
+    new THREE.Vector2(r, 0),
+    new THREE.Vector2(r, h),
+    new THREE.Vector2(rIn, h),
+    new THREE.Vector2(rIn, 0),
+  ];
 }
 
 // All primitives are created with their base resting on the ground plane (y = 0),
@@ -194,6 +210,175 @@ export function createStar({ outer = 12, points = 5, d = 4, bevel = 0, color = 0
   return mesh;
 }
 
+// --- newly added shapes ------------------------------------------------------
+
+// Gable roof: a triangle profile across the width, extruded along the depth so
+// the ridge runs front-to-back. As with the wedge, the profile and depth are
+// inset by the bevel so the finished solid still measures w x h x d.
+export function createRoof({ w = 20, h = 12, d = 20, bevel = 0, color = 0xc9714a } = {}) {
+  const b = clampBevel(bevel, Math.min(w, h, d) / 4);
+  const sw = Math.max(0.05, w - 2 * b);
+  const sh = Math.max(0.05, h - 2 * b);
+  const sd = Math.max(0.05, d - 2 * b);
+  const shape = new THREE.Shape();
+  shape.moveTo(-sw / 2, 0);
+  shape.lineTo(sw / 2, 0);
+  shape.lineTo(0, sh);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, extrudeOptions(sd, b));
+  geometry.translate(0, b, -sd / 2);
+  const mesh = build(geometry, color, 'roof', { w, h, d, bevel });
+  mesh.position.y = 0;
+  return mesh;
+}
+
+// Rounded roof: same footprint as the gable roof, but the ridge is a half
+// ellipse instead of an apex, giving the curved/barrel roof look.
+export function createRoundedRoof({ w = 20, h = 12, d = 20, bevel = 0, color = 0xa8563f } = {}) {
+  const b = clampBevel(bevel, Math.min(w / 2, h, d) / 4);
+  const rw = Math.max(0.05, w / 2 - b);
+  const rh = Math.max(0.05, h - b);
+  const sd = Math.max(0.05, d - 2 * b);
+  const shape = new THREE.Shape();
+  shape.moveTo(-rw, 0);
+  shape.lineTo(rw, 0);
+  // Half ellipse from (rw, 0) up over the apex (0, rh) and back to (-rw, 0).
+  shape.absellipse(0, 0, rw, rh, 0, Math.PI, false);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, extrudeOptions(sd, b));
+  geometry.translate(0, b, -sd / 2);
+  const mesh = build(geometry, color, 'roundedroof', { w, h, d, bevel });
+  mesh.position.y = 0;
+  return mesh;
+}
+
+// Hollow lathe body shared by the tube (tall pipe) and ring (flat washer).
+function hollowMesh({ type, r, wall, h, sides, color }) {
+  const seg = Math.max(3, Math.round(sides));
+  const geometry = new THREE.LatheGeometry(annulusProfile(r, wall, h), seg);
+  const mesh = build(geometry, color, type, { r, wall, h, sides: seg });
+  mesh.position.y = 0;
+  return mesh;
+}
+
+export function createTube({ r = 10, wall = 2, h = 20, sides = SEGMENTS, color = 0x6f8296 } = {}) {
+  return hollowMesh({ type: 'tube', r, wall, h, sides, color });
+}
+
+export function createRing({ r = 12, wall = 3, h = 4, sides = SEGMENTS, color = 0x5f9ea0 } = {}) {
+  return hollowMesh({ type: 'ring', r, wall, h, sides, color });
+}
+
+// Pip layouts per face value, in normalised face coordinates (-1 .. 1).
+const DICE_PIPS = {
+  1: [[0, 0]],
+  2: [[-1, -1], [1, 1]],
+  3: [[-1, -1], [0, 0], [1, 1]],
+  4: [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+  5: [[-1, -1], [-1, 1], [0, 0], [1, -1], [1, 1]],
+  6: [[-1, -1], [-1, 0], [-1, 1], [1, -1], [1, 0], [1, 1]],
+};
+
+// Face normals; opposite faces always sum to seven, like a real die.
+const DICE_FACES = [
+  { normal: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0), value: 1 },
+  { normal: new THREE.Vector3(0, 0, -1), up: new THREE.Vector3(0, 1, 0), value: 6 },
+  { normal: new THREE.Vector3(0, 1, 0), up: new THREE.Vector3(0, 0, -1), value: 2 },
+  { normal: new THREE.Vector3(0, -1, 0), up: new THREE.Vector3(0, 0, 1), value: 5 },
+  { normal: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), value: 3 },
+  { normal: new THREE.Vector3(-1, 0, 0), up: new THREE.Vector3(0, 1, 0), value: 4 },
+];
+
+// Cutting a die's dimples costs one CSG pass per pip, which is far too slow to
+// repeat on every inspector slider tick, so results are memoised by their
+// dimensions. The cache is bounded because dragging a slider generates a new key
+// per step.
+const diceCache = new Map();
+const DICE_CACHE_LIMIT = 12;
+
+function diceGeometry(s, b, seg) {
+  const key = `dice|${s.toFixed(4)}|${b.toFixed(4)}|${seg}`;
+  const cached = diceCache.get(key);
+  if (cached) return cached;
+
+  let geometry = new RoundedBoxGeometry(s, s, s, seg, Math.max(b, 0.001));
+  const pipRadius = s * 0.105;
+  const pipDepth = s * 0.055; // how far each pip sinks into the face
+  const offset = s / 2 - pipDepth; // pip centre distance from the die centre
+  const spread = s * 0.25; // pip spacing away from the face centre
+
+  DICE_FACES.forEach(({ normal, up, value }) => {
+    const side = new THREE.Vector3().crossVectors(up, normal).normalize();
+    // Pips are modelled facing +Z, then rotated onto their face.
+    const basis = new THREE.Matrix4().makeBasis(side, up, normal);
+    DICE_PIPS[value].forEach(([u, v]) => {
+      const pip = new THREE.SphereGeometry(pipRadius, 10, 6);
+      pip.translate(u * spread, v * spread, offset);
+      pip.applyMatrix4(basis);
+      // One subtraction per pip: a brush made of several disjoint solids is not
+      // handled reliably by the CSG evaluator (it silently drops faces), so each
+      // dimple is cut on its own. Results are cached per size, so this only runs
+      // when the dimensions actually change.
+      const cut = subtractGeometries(geometry, pip);
+      geometry.dispose();
+      geometry = cut;
+      pip.dispose();
+    });
+  });
+
+  geometry.computeVertexNormals();
+
+  if (diceCache.size >= DICE_CACHE_LIMIT) {
+    diceCache.delete(diceCache.keys().next().value);
+  }
+  diceCache.set(key, geometry);
+  return geometry;
+}
+
+export function createDice({ s = 20, bevel = 1.5, steps = 3, color = 0xe8e6e1 } = {}) {
+  const b = clampBevel(bevel, s / 4);
+  const seg = Math.max(1, Math.min(12, Math.round(steps || 3)));
+  const mesh = build(diceGeometry(s, b, seg).clone(), color, 'dice', { s, bevel, steps: seg });
+  mesh.position.y = s / 2;
+  return mesh;
+}
+
+// Faceted gem: pointed pavilion, girdle, short crown and a flat table.
+export function createDiamond({ r = 10, h = 16, sides = 8, color = 0x7fd4e8 } = {}) {
+  const seg = Math.max(4, Math.round(sides));
+  const girdle = h * 0.65;
+  const profile = [
+    new THREE.Vector2(0, 0), // culet (bottom point)
+    new THREE.Vector2(r, girdle), // girdle
+    new THREE.Vector2(r * 0.62, h * 0.9), // crown break
+    new THREE.Vector2(r * 0.45, h), // table rim
+    new THREE.Vector2(0, h), // table centre
+  ];
+  const lathe = new THREE.LatheGeometry(profile, seg);
+  // Non-indexed + recomputed normals give crisp facets instead of a smooth revolve.
+  const geometry = lathe.toNonIndexed();
+  lathe.dispose();
+  geometry.computeVertexNormals();
+  const mesh = build(geometry, color, 'diamond', { r, h, sides: seg });
+  mesh.position.y = 0;
+  return mesh;
+}
+
+// Paraboloid of revolution: radius r at the base, narrowing to a point at height h.
+export function createParaboloid({ r = 10, h = 20, sides = SEGMENTS, color = 0xe0a0b0 } = {}) {
+  const seg = Math.max(3, Math.round(sides));
+  const steps = 24;
+  const profile = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps; // 0 at the base, 1 at the apex
+    profile.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - t)), h * t));
+  }
+  const geometry = new THREE.LatheGeometry(profile, seg);
+  const mesh = build(geometry, color, 'paraboloid', { r, h, sides: seg });
+  mesh.position.y = 0;
+  return mesh;
+}
+
 // --- registry ----------------------------------------------------------------
 
 const param = (key, label, min, max, step = 0.1, unit = true, def = min) => ({ key, label, min, max, step, unit, def });
@@ -206,9 +391,16 @@ export const SHAPE_DEFS = {
   torus: { label: 'Torus', factory: createTorus, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('tube', 'Tube', 0.5, 50, 0.5, true, 4), param('sides', 'Sides', 3, 64, 1, false, 48)] },
   wedge: { label: 'Wedge', factory: createWedge, params: [param('w', 'Width', 1, 200, 0.5, true, 20), param('h', 'Height', 1, 200, 0.5, true, 20), param('d', 'Depth', 1, 200, 0.5, true, 20), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
   pyramid: { label: 'Pyramid', factory: createPyramid, params: [param('s', 'Base', 1, 100, 0.5, true, 20), param('h', 'Height', 1, 200, 0.5, true, 20), param('sides', 'Sides', 3, 64, 1, false, 4), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
-  hemisphere: { label: 'Hemisphere', factory: createHemisphere, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('steps', 'Steps', 3, 64, 1, false, 48)] },
+  hemisphere: { label: 'Half Sphere', factory: createHemisphere, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('steps', 'Steps', 3, 64, 1, false, 48)] },
   prism: { label: 'Prism', factory: createPrism, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('h', 'Height', 1, 200, 0.5, true, 20), param('sides', 'Sides', 3, 64, 1, false, 3), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
   star: { label: 'Star', factory: createStar, params: [param('outer', 'Size', 1, 100, 0.5, true, 12), param('points', 'Points', 3, 12, 1, false), param('d', 'Thickness', 0.5, 50, 0.5, true, 4), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
+  roof: { label: 'Roof', factory: createRoof, params: [param('w', 'Width', 1, 200, 0.5, true, 20), param('h', 'Height', 1, 200, 0.5, true, 12), param('d', 'Depth', 1, 200, 0.5, true, 20), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
+  roundedroof: { label: 'Rounded Roof', factory: createRoundedRoof, params: [param('w', 'Width', 1, 200, 0.5, true, 20), param('h', 'Height', 1, 200, 0.5, true, 12), param('d', 'Depth', 1, 200, 0.5, true, 20), param('bevel', 'Bevel', 0, 5, 0.1, true, 0)] },
+  tube: { label: 'Tube', factory: createTube, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('wall', 'Wall', 0.5, 50, 0.5, true, 2), param('h', 'Height', 1, 200, 0.5, true, 20), param('sides', 'Sides', 3, 64, 1, false, 48)] },
+  ring: { label: 'Ring', factory: createRing, params: [param('r', 'Radius', 1, 100, 0.5, true, 12), param('wall', 'Wall', 0.5, 50, 0.5, true, 3), param('h', 'Height', 0.5, 50, 0.5, true, 4), param('sides', 'Sides', 3, 64, 1, false, 48)] },
+  dice: { label: 'Dice', factory: createDice, params: [param('s', 'Size', 2, 100, 0.5, true, 20), param('bevel', 'Roundness', 0, 5, 0.1, true, 1.5), param('steps', 'Steps', 1, 8, 1, false, 3)] },
+  diamond: { label: 'Diamond', factory: createDiamond, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('h', 'Height', 1, 200, 0.5, true, 16), param('sides', 'Sides', 4, 32, 1, false, 8)] },
+  paraboloid: { label: 'Paraboloid', factory: createParaboloid, params: [param('r', 'Radius', 1, 100, 0.5, true, 10), param('h', 'Height', 1, 200, 0.5, true, 20), param('sides', 'Sides', 3, 64, 1, false, 48)] },
   reference: { label: 'Reference Image', factory: createReferenceImage, params: [param('w', 'Width', 10, 300, 1, true, 100), param('h', 'Height', 10, 300, 1, true, 100)] },
 };
 
@@ -268,6 +460,8 @@ export function bakeScaleIntoParams(mesh) {
   switch (mesh.userData.shapeType) {
     case 'box':
     case 'wedge':
+    case 'roof':
+    case 'roundedroof':
       mul('w', s.x);
       mul('h', s.y);
       mul('d', s.z);
@@ -280,6 +474,17 @@ export function bakeScaleIntoParams(mesh) {
       mul('h', s.y);
       mul('bevel', (rh + s.y) / 2);
       break;
+    case 'tube':
+    case 'ring':
+      mul('r', rh);
+      mul('wall', rh);
+      mul('h', s.y);
+      break;
+    case 'diamond':
+    case 'paraboloid':
+      mul('r', rh);
+      mul('h', s.y);
+      break;
     case 'pyramid':
       mul('s', rh);
       mul('h', s.y);
@@ -288,6 +493,10 @@ export function bakeScaleIntoParams(mesh) {
     case 'sphere':
     case 'hemisphere':
       mul('r', Math.cbrt(s.x * s.y * s.z));
+      break;
+    case 'dice':
+      mul('s', Math.cbrt(s.x * s.y * s.z));
+      mul('bevel', Math.cbrt(s.x * s.y * s.z));
       break;
     case 'torus':
       mul('r', rh);

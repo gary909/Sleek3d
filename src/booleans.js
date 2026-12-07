@@ -72,6 +72,28 @@ function extractDrawnTriangles(geometry) {
   return clean;
 }
 
+// Geometry-level CSG subtraction, for shape factories that bake a boolean into
+// their own geometry (e.g. the dice pips). Unlike `booleanOperation` this works
+// on local-space geometries and returns raw geometry, leaving materials and
+// positioning to the caller.
+export function subtractGeometries(geometryA, geometryB) {
+  const brushA = new Brush(geometryA.clone());
+  const brushB = new Brush(geometryB.clone());
+  ensureCSGAttributes(brushA.geometry);
+  ensureCSGAttributes(brushB.geometry);
+  brushA.updateMatrixWorld(true);
+  brushB.updateMatrixWorld(true);
+
+  const result = evaluator.evaluate(brushA, brushB, SUBTRACTION);
+  const geometry = extractDrawnTriangles(result.geometry);
+
+  result.geometry.dispose();
+  brushA.geometry.dispose();
+  brushB.geometry.dispose();
+
+  return geometry;
+}
+
 // Re-center a (world-space) geometry so its pivot matches its visual center, and
 // wrap it in a fresh material + mesh. Keeps dragging/rotation intuitive after baking.
 function finalizeGeometry(geometry, colorHex) {

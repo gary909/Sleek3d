@@ -13,8 +13,6 @@ TO DO:
 
 More Font options / fonts
 
-More shapes / greebles? /
-
 refine: 'show size on hover' stlying
 
 front panel designer mode?
@@ -26,6 +24,8 @@ Colours: add predefined pallettes
 ________________________________________
 
 DONE:
+
+More shapes: roof, rounded roof, half sphere, tube, ring, dice, diamond, paraboloid
 
 Fix tool-tip popup from being hidden / show all tooltips?
 
@@ -133,7 +133,7 @@ npm run preview
 
 ## Features
 
-- **Primitives** — box, cylinder, sphere, cone, torus, wedge, pyramid, hemisphere, prism, star (all drop in resting on the grid).
+- **Primitives** — box, cylinder, sphere, cone, torus, wedge, pyramid, half sphere, prism, star, roof, rounded roof, tube, ring, dice, diamond, paraboloid (all drop in resting on the grid).
 - **Editable dimensions** — select a shape to tweak its width/height/radius/points in the inspector.
 - **Polish** — hover highlighting, image-based studio lighting + filmic tone mapping, and a major/minor grid.
 - **Text** — add 3D extruded text (uses a bundled font).
