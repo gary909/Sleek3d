@@ -1665,9 +1665,18 @@ const RULER_OUTSET_PX = 16; // corner dimension lines sit this far outside the o
 let frameDrag = null;
 let activeHandle = null;
 let rotationExpandedAxis = null; // "yaw" or "tilt" while that arrow is in use
+let arrowsShown = false; // last frame's arrow visibility, for clearing hover ink
 
 function selectionFrameVisible() {
   return state.selected.length > 0 && lockedSelection() === false;
+}
+
+// The curved rotate arrows sit right where the move and scale gizmos want to put
+// their arms, so they step aside while either is lit and come back when it is
+// dismissed.
+function rotationArrowsVisible(selected) {
+  const gizmoInTheWay = gizmoVisible === true && (gizmoMode === "translate" || gizmoMode === "scale");
+  return selected && !gizmoInTheWay;
 }
 
 // How far the selection has turned from its original orientation about one axis
@@ -1693,6 +1702,7 @@ function updateFrameFromSelection() {
   // selection turns, which would make the handles slide under the pointer.
   const box = frameDrag && frameDrag.rotate ? frameDrag.box : state.selected.length ? unionBounds(state.selected) : null;
   const selected = selectionFrameVisible();
+  const showArrows = rotationArrowsVisible(selected);
   updateResizeFrame(resizeFrame, {
     box,
     camera,
@@ -1703,12 +1713,16 @@ function updateFrameFromSelection() {
     box,
     camera,
     viewportHeight: renderer.domElement.clientHeight,
-    visible: selected,
+    visible: showArrows,
     turn: selectionTurn("turnY"),
     tilt: selectionTurn("turnX"),
     roll: selectionTurn("turnZ"),
     expandedAxis: rotationExpandedAxis,
   });
+  // A hidden arrow must not keep its hover tint, or it would light up again the
+  // moment it returns.
+  if (arrowsShown && showArrows === false) setHoveredRotationHandle(rotationHandles, null);
+  arrowsShown = showArrows;
   if (activeHandle && box && selected) showHandleRuler(activeHandle, box);
   // Always keep the angle chip live while a rotation drag is running.
   if (frameDrag && frameDrag.rotate) showRotationReadout(frameDrag.box);
