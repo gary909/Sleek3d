@@ -72,19 +72,6 @@ export function resetSnapshots(snapshots) {
 
 export const EDGE_HANDLES = ["n", "e", "s", "w"];
 
-// Midpoints of the four footprint edges: the single-axis resize handles.
-export function edgePoints(box) {
-  const y = box.min.y;
-  const midX = (box.min.x + box.max.x) / 2;
-  const midZ = (box.min.z + box.max.z) / 2;
-  return {
-    n: new THREE.Vector3(midX, y, box.min.z),
-    s: new THREE.Vector3(midX, y, box.max.z),
-    w: new THREE.Vector3(box.min.x, y, midZ),
-    e: new THREE.Vector3(box.max.x, y, midZ),
-  };
-}
-
 // Dragging an edge handle changes one axis only and keeps the opposite side
 // fixed. The other axis is left alone by the caller (scale factor 1).
 export function edgeTarget(box, handle, point, snap = 0, min = 1) {

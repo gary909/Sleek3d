@@ -49,12 +49,6 @@ function worldPerPixel(camera, distance, viewportHeight) {
   return (2 * distance * Math.tan(fov / 2)) / viewportHeight;
 }
 
-function cameraRight(camera) {
-  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-  right.y = 0;
-  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
-  return right.normalize();
-}
 
 // One curved arrow: a thin torus arc plus a cone head, both flat in local XY.
 function makeArc() {
@@ -175,7 +169,6 @@ export function updateRotationHandles(handles, { box, camera, viewportHeight, vi
   const centre = box.getCenter(new THREE.Vector3());
   const width = box.max.x - box.min.x;
   const depth = box.max.z - box.min.z;
-  const height = box.max.y - box.min.y;
   const y = box.min.y + 0.03;
   const wpp = worldPerPixel(camera, camera.position.distanceTo(centre), viewportHeight);
 

@@ -1,18 +1,9 @@
 import * as THREE from "three";
 
-const UP = new THREE.Vector3(0, 1, 0);
-
 // Angle of a point around the vertical axis through the pivot, used by the yaw
 // handles. Positive turns from +Z towards +X, which matches a positive +Y turn.
 export function yawAngle(centre, point) {
   return Math.atan2(point.x - centre.x, point.z - centre.z);
-}
-
-// Angle of a point inside the vertical wheel plane perpendicular to `axis`.
-export function pitchAngle(centre, point, axis) {
-  const normal = new THREE.Vector3().crossVectors(UP, axis).normalize();
-  const rel = new THREE.Vector3().subVectors(point, centre);
-  return Math.atan2(rel.y, rel.dot(normal));
 }
 
 export function snapAngle(angle, step) {

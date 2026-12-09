@@ -1,8 +1,5 @@
 import { createViewCube } from "./viewcube.js";
 import * as THREE from 'three';
-import { STLExporter } from 'three/addons/exporters/STLExporter.js';
-import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   createRenderer,
   createScene,
@@ -34,6 +31,7 @@ import { loadImportedFile } from './importer.js';
 import { updateGrid, updateGridLod, gridFamily, controlInk, IMPERIAL_GRID_SIZE } from './grid.js';
 import { processImageFile, applyReferenceMaterial } from './reference.js';
 import { loadSettings, saveSettings, getUnit, formatLength, SNAP_VALUES, snapLabel } from './settings.js';
+import { createExporter } from './exporter.js';
 
 const container = document.getElementById('app');
 
@@ -65,8 +63,10 @@ scene.add(resizeFrame.group);
 const rotationHandles = createRotationHandles();
 scene.add(rotationHandles.group);
 
-// Optional measuring ruler lying on the work plane (added from the toolbar).
-const ruler = createRuler();
+// Optional measuring ruler lying on the work plane (added from the toolbar). It
+// owns its own toolbar button and drag handling; it only needs the current snap
+// step and a way to hit the floor plane.
+const ruler = createRuler({ getSnap: () => state.snap, floorPoint: horizontalPoint });
 scene.add(ruler.group);
 
 // Text labels printed flat on the grid (scale with the grid, hide with it).
@@ -351,55 +351,6 @@ function updateDropButton() {
 
 dropBtn?.addEventListener("click", dropSelection);
 
-// ---- work-plane ruler --------------------------------------------------------
-
-const addRulerBtn = document.getElementById("add-ruler");
-let rulerDrag = null;
-
-function setRulerVisible(value) {
-  ruler.setVisible(value);
-  if (addRulerBtn) {
-    addRulerBtn.classList.toggle("active", value === true);
-    addRulerBtn.setAttribute("aria-pressed", value === true ? "true" : "false");
-  }
-}
-
-addRulerBtn?.addEventListener("click", () => {
-  const next = ruler.visible === false;
-  if (next) ruler.resetOrigin(); // start at the work-area corner, full length
-  setRulerVisible(next);
-});
-
-// The corner plate slides the ruler across the plane; the round plate closes it.
-function rulerDragStart(id, raycaster) {
-  if (id === "ruler-close") {
-    setRulerVisible(false);
-    return true;
-  }
-  const point = raycaster ? horizontalPoint(raycaster, 0) : null;
-  if (!point) return false;
-  const origin = ruler.origin;
-  rulerDrag = { offsetX: point.x - origin.x, offsetZ: point.z - origin.z };
-  return true;
-}
-
-function rulerDragMove(raycaster) {
-  if (rulerDrag === null || !raycaster) return;
-  const point = horizontalPoint(raycaster, 0);
-  if (!point) return;
-  let x = point.x - rulerDrag.offsetX;
-  let z = point.z - rulerDrag.offsetZ;
-  if (state.snap > 0) {
-    x = Math.round(x / state.snap) * state.snap;
-    z = Math.round(z / state.snap) * state.snap;
-  }
-  ruler.setOrigin(x, z);
-}
-
-function rulerDragEnd() {
-  rulerDrag = null;
-}
-
 // Navigation cube (top-right, left of the inspector).
 function viewFromAxis(axis) {
   viewTween = null;
@@ -503,6 +454,10 @@ function scheduleSave() {
   saveTimer = setTimeout(() => saveProject(state.shapes), 300);
 }
 
+// The export dialog lives in its own module; it only needs to read the scene
+// state and to walk an object's meshes.
+const exporter = createExporter({ getState: () => state, getMeshes });
+
 const ui = createUI({
   state,
   settings,
@@ -516,7 +471,7 @@ const ui = createUI({
   onDelete,
   onToggleLock,
   onBoolean,
-  onExport,
+  onExport: exporter.open,
   onImport: importModel,
   onReferenceImage,
   onReferenceParam,
@@ -545,6 +500,7 @@ const interaction = createInteraction({
   camera,
   state,
   onSelectionChange: () => {
+    pruneFreshShapes();
     ui.refresh();
     syncGizmo();
     updateMeasure();
@@ -578,11 +534,11 @@ const interaction = createInteraction({
   onBodyDragStart: beginBodyDrag,
   onBodyDragMove: moveBodyDrag,
   onBodyDragEnd: endBodyDrag,
-  pickRulerHandle: (raycaster) => ruler.pickHandle(raycaster),
-  onRulerHover: (id) => ruler.setHover(id),
-  onRulerDragStart: rulerDragStart,
-  onRulerDragMove: rulerDragMove,
-  onRulerDragEnd: rulerDragEnd,
+  pickRulerHandle: ruler.pickHandle,
+  onRulerHover: ruler.setHover,
+  onRulerDragStart: ruler.dragStart,
+  onRulerDragMove: ruler.dragMove,
+  onRulerDragEnd: ruler.dragEnd,
 });
 
 transformControls.addEventListener('dragging-changed', (event) => {
@@ -662,6 +618,7 @@ function addShape(type) {
   state.shapes.push(mesh);
   applyOnTopGhosts();
   interaction.setSelected([mesh]);
+  markFreshShapes([mesh]);
   history.push(commandAdd(mesh));
   updateHistoryUI();
   scheduleSave();
@@ -675,6 +632,7 @@ async function addTextShape() {
   state.shapes.push(mesh);
   applyOnTopGhosts();
   interaction.setSelected([mesh]);
+  markFreshShapes([mesh]);
   history.push(commandAdd(mesh));
   updateHistoryUI();
   scheduleSave();
@@ -686,6 +644,7 @@ async function importModel(file) {
     scene.add(wrapper);
     state.shapes.push(wrapper);
     interaction.setSelected([wrapper]);
+    markFreshShapes([wrapper]);
     history.push(commandAdd(wrapper));
     updateHistoryUI();
     frameObjects([wrapper]);
@@ -697,6 +656,8 @@ async function importModel(file) {
 }
 
 function removeShape(object) {
+  // Restore a still-fresh shape before its materials are disposed.
+  if (freshObjects.includes(object)) clearFreshShapes();
   if (transformControls.object === object) transformControls.detach();
   scene.remove(object);
   state.shapes = state.shapes.filter((o) => o !== object);
@@ -738,6 +699,9 @@ function applyAppearance(mesh) {
   // Changing `transparent` on a material that has already rendered needs a
   // program refresh — otherwise the toggle only takes effect on the next reload.
   if (mat.transparent !== wasTransparent) mat.needsUpdate = true;
+
+  // A brand-new shape keeps its on-top look while its colour or state changes.
+  if (freshMeshes.has(mesh)) paintFreshMesh(mesh);
 }
 
 function setHole(mesh, isHole) {
@@ -1191,6 +1155,76 @@ async function onReferenceImage(file) {
   scheduleSave();
 }
 
+// ---- fresh shapes -----------------------------------------------------------
+// A shape that has just been created is drawn over everything else until it is
+// deselected, so it stays visible even when it lands inside another shape. Its
+// material is cloned first: `clone(true)` shares materials between a duplicate and
+// its original, and the original must not turn into a ghost too. The originals are
+// kept in a Map rather than in `userData`, which Object3D.copy() deep-copies
+// through JSON — a duplicate would inherit a plain-object "material".
+const FRESH_RENDER_ORDER = 900; // over the model, under the frame/gizmo overlays (980+)
+const FRESH_OPACITY = 0.5;
+const freshMeshes = new Map(); // mesh -> { original, renderOrder }
+let freshObjects = [];
+
+function paintFreshMesh(mesh) {
+  let entry = freshMeshes.get(mesh);
+  if (entry === undefined) {
+    const original = mesh.material;
+    const cloned = Array.isArray(original) ? original.map((m) => m.clone()) : original.clone();
+    entry = { original, renderOrder: mesh.renderOrder };
+    freshMeshes.set(mesh, entry);
+    mesh.material = cloned;
+  }
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  let changed = false;
+  materials.forEach((mat) => {
+    if (mat.transparent === false || mat.depthTest !== false || mat.opacity !== FRESH_OPACITY) changed = true;
+    mat.transparent = true;
+    mat.opacity = FRESH_OPACITY;
+    mat.depthTest = false; // ignore the depth buffer, so nothing can hide it
+    mat.depthWrite = false;
+  });
+  if (changed) materials.forEach((mat) => { mat.needsUpdate = true; });
+  mesh.renderOrder = FRESH_RENDER_ORDER;
+}
+
+function restoreFreshMesh(mesh) {
+  const entry = freshMeshes.get(mesh);
+  if (entry === undefined) return;
+  freshMeshes.delete(mesh);
+  const cloned = mesh.material;
+  if (Array.isArray(cloned)) cloned.forEach((m) => m.dispose());
+  else cloned.dispose();
+  mesh.material = entry.original;
+  mesh.renderOrder = entry.renderOrder;
+  // The shape may have been recoloured or made a hole while it was fresh; this
+  // puts the real colour, hole and transparency state back on its own material.
+  if (!Array.isArray(mesh.material)) refreshMeshAppearance(mesh);
+}
+
+function markFreshShapes(objects) {
+  clearFreshShapes();
+  freshObjects = objects.filter(Boolean);
+  freshObjects.forEach((object) => getMeshes(object).forEach(paintFreshMesh));
+  applyOnTopGhosts();
+}
+
+function clearFreshShapes() {
+  if (freshObjects.length === 0) return;
+  const previous = freshObjects;
+  freshObjects = [];
+  previous.forEach((object) => getMeshes(object).forEach(restoreFreshMesh));
+  applyOnTopGhosts();
+}
+
+// A shape stops being "new" as soon as something else, or nothing, is selected.
+function pruneFreshShapes() {
+  if (freshObjects.length === 0) return;
+  if (freshObjects.every((object) => state.selected.includes(object))) return;
+  clearFreshShapes();
+}
+
 // While Set on top is ticked every other shape fades back so the picture reads
 // as sitting at the top of the stack.
 function applyOnTopGhosts() {
@@ -1198,6 +1232,7 @@ function applyOnTopGhosts() {
   state.shapes.forEach((object) => {
     if (object.userData && object.userData.referenceImage) return;
     getMeshes(object).forEach((mesh) => {
+      if (freshMeshes.has(mesh)) return; // new shapes stay on top
       if (active) {
         mesh.material.transparent = true;
         mesh.material.opacity = 0.2;
@@ -1306,6 +1341,7 @@ function duplicateSelected() {
     state.shapes.push(c);
   });
   interaction.setSelected(clones);
+  markFreshShapes(clones);
   history.push(commandDelete(clones));
   updateHistoryUI();
   scheduleSave();
@@ -1337,6 +1373,7 @@ function pasteClipboard() {
   });
 
   interaction.setSelected(objects);
+  markFreshShapes(objects);
   history.push(commandDelete(objects));
   updateHistoryUI();
   scheduleSave();
@@ -2395,294 +2432,6 @@ function dropSelection() {
   updateMeasure();
 }
 
-// ---- export -----------------------------------------------------------------
-
-const exportModal = document.getElementById('export-modal');
-const exportDialog = document.getElementById('export-dialog');
-const exportScopeSelect = document.getElementById('export-scope');
-const exportSelectionOption = exportScopeSelect.querySelector('option[value="selection"]');
-const exportFormatButtons = [...document.querySelectorAll('#export-dialog [data-format]')];
-const exportCounts = document.getElementById('export-counts');
-const exportDecimate = document.getElementById('export-decimate');
-const exportDecimateValue = document.getElementById('export-decimate-value');
-const exportDecimated = document.getElementById('export-decimated');
-const exportEmpty = document.getElementById('export-empty');
-const exportTrigger = document.getElementById('export');
-
-const MIN_DECIMATE_TRIS = 24;
-let exportBusy = false;
-let previewTimer = null;
-let previewToken = 0;
-let decimationCache = null;
-let simplifyToolsPromise = null;
-
-function exportObjects() {
-  const objects = exportScopeSelect.value === "selection" ? [...state.selected] : [...state.shapes];
-  // Reference images are tracing guides, not geometry.
-  return objects.filter((object) => !getMeshes(object).every((mesh) => mesh.userData.referenceImage === true));
-}
-
-function triCount(geometry) {
-  return Math.round((geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3);
-}
-
-const fmt = (n) => n.toLocaleString();
-
-function collectExportStats(objects) {
-  let verts = 0;
-  let tris = 0;
-  objects.forEach((object) => {
-    getMeshes(object).forEach((mesh) => {
-      if (mesh.userData.referenceImage) return;
-      const geometry = mesh.geometry;
-      if (!geometry?.attributes?.position) return;
-      verts += geometry.attributes.position.count;
-      tris += triCount(geometry);
-    });
-  });
-  return { verts, tris };
-}
-
-function updateExportState() {
-  const objects = exportObjects();
-  const stats = collectExportStats(objects);
-  exportCounts.textContent = `Vertices ${fmt(stats.verts)} · Triangles ${fmt(stats.tris)}`;
-
-  const empty = objects.length === 0;
-  exportEmpty.hidden = !empty;
-  exportScopeSelect.disabled = exportBusy;
-  exportDecimate.disabled = exportBusy || empty;
-  exportFormatButtons.forEach((btn) => { btn.disabled = exportBusy || empty; });
-}
-
-function setExportBusy(busy) {
-  exportBusy = busy;
-  if (busy) {
-    clearTimeout(previewTimer);
-    previewTimer = null;
-  }
-  exportDialog.setAttribute('aria-busy', String(busy));
-  updateExportState();
-}
-
-// meshoptimizer's WASM is ~55 KB, so only load it when decimation is first used.
-function loadSimplifyTools() {
-  if (!simplifyToolsPromise) {
-    simplifyToolsPromise = Promise.all([
-      import('three/addons/modifiers/SimplifyModifier.js'),
-      import('three/addons/utils/BufferGeometryUtils.js'),
-    ]).then(([modifierModule, utilsModule]) => ({
-      modifier: new modifierModule.SimplifyModifier(),
-      mergeVertices: utilsModule.mergeVertices,
-    })).catch((error) => {
-      simplifyToolsPromise = null;
-      throw error;
-    });
-  }
-  return simplifyToolsPromise;
-}
-
-// Drop the cached decimated group and the geometries we created for it — never
-// the scene's shared geometries.
-function invalidateDecimation() {
-  previewToken += 1;
-  clearTimeout(previewTimer);
-  previewTimer = null;
-  if (decimationCache) {
-    decimationCache.owned.forEach((geometry) => geometry.dispose());
-    decimationCache = null;
-  }
-  if (exportDecimated) {
-    exportDecimated.textContent = '';
-  }
-}
-
-function decimationKey() {
-  return `${exportScopeSelect.value}:${exportDecimate.value}`;
-}
-
-function openExportDialog() {
-  const hasSelection = state.selected.length > 0;
-  exportSelectionOption.disabled = !hasSelection;
-  exportScopeSelect.value = hasSelection ? 'selection' : 'scene';
-  exportDecimate.value = '0';
-  exportDecimateValue.textContent = '0%';
-  invalidateDecimation();
-  updateExportState();
-  exportModal.hidden = false;
-  exportScopeSelect.focus();
-}
-
-function closeExportDialog() {
-  if (exportBusy) return;
-  exportModal.hidden = true;
-  invalidateDecimation();
-  exportTrigger?.focus();
-}
-
-function buildExportGroup() {
-  const group = new THREE.Group();
-  exportObjects().forEach((o) => group.add(o.clone(true)));
-  // Reference planes are guides only; drop them from the export copy.
-  const guides = [];
-  group.traverse((object) => { if (object.isMesh && object.userData.referenceImage) guides.push(object); });
-  guides.forEach((mesh) => { if (mesh.parent) mesh.parent.remove(mesh); });
-  group.updateMatrixWorld(true);
-  return group;
-}
-
-// Simplify one cloned mesh. Its geometry may be shared with the scene, so only
-// the new geometries we create are tracked for later disposal.
-async function decimateMesh(mesh, reduction, tools, owned) {
-  const original = mesh.geometry;
-  if (!original?.attributes?.position) return;
-  const tris = triCount(original);
-  if (tris < MIN_DECIMATE_TRIS) return;
-
-  let temporary = null;
-  try {
-    // Indexed primitives can contain seam-duplicated vertices (UV/normal/cap
-    // seams); weld them first so edges can collapse across those seams.
-    temporary = tools.mergeVertices(original);
-    const welded = temporary;
-    const targetTris = Math.max(MIN_DECIMATE_TRIS, Math.round(tris * (1 - reduction)));
-    const remove = Math.round((1 - targetTris / tris) * welded.attributes.position.count);
-    if (remove <= 0) return;
-
-    const simplified = await tools.modifier.modify(welded, remove);
-    if (simplified?.attributes?.position?.count > 0) {
-      mesh.geometry = simplified;
-      owned.push(simplified);
-    } else {
-      simplified?.dispose();
-    }
-  } catch (error) {
-    console.warn('Decimation failed for a mesh; keeping the original.', error);
-  } finally {
-    temporary?.dispose();
-  }
-}
-
-async function buildDecimatedGroup(reduction, token) {
-  const tools = await loadSimplifyTools();
-  if (token !== previewToken) return null;
-
-  const group = buildExportGroup();
-  const owned = [];
-  try {
-    const meshes = [];
-    group.traverse((object) => { if (object.isMesh) meshes.push(object); });
-
-    for (const mesh of meshes) {
-      if (token !== previewToken) break;
-      await decimateMesh(mesh, reduction, tools, owned);
-    }
-    if (token !== previewToken) {
-      owned.forEach((geometry) => geometry.dispose());
-      return null;
-    }
-    return { group, stats: collectExportStats([group]), owned };
-  } catch (error) {
-    owned.forEach((geometry) => geometry.dispose());
-    throw error;
-  }
-}
-
-async function previewDecimation() {
-  const reduction = Number(exportDecimate.value) / 100;
-  if (reduction <= 0 || !exportObjects().length) return;
-
-  const token = previewToken;
-  exportDecimated.textContent = 'Decimating…';
-  try {
-    const result = await buildDecimatedGroup(reduction, token);
-    if (!result || token !== previewToken) return;
-    if (decimationCache) decimationCache.owned.forEach((geometry) => geometry.dispose());
-    decimationCache = { key: decimationKey(), ...result };
-    exportDecimated.textContent = `Decimated: ${fmt(result.stats.verts)} verts · ${fmt(result.stats.tris)} tris`;
-  } catch (error) {
-    console.error('Decimation failed:', error);
-    if (token === previewToken) exportDecimated.textContent = 'Decimation unavailable.';
-  }
-}
-
-function schedulePreview() {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => { previewDecimation(); }, 200);
-}
-
-async function downloadExport(format) {
-  if (exportBusy || !exportObjects().length) return;
-
-  const reduction = Number(exportDecimate.value) / 100;
-  setExportBusy(true);
-
-  try {
-    let group;
-    if (reduction > 0) {
-      const key = decimationKey();
-      if (!decimationCache || decimationCache.key !== key) {
-        const token = ++previewToken;
-        exportDecimated.textContent = 'Decimating…';
-        const result = await buildDecimatedGroup(reduction, token);
-        if (!result) return;
-        if (decimationCache) decimationCache.owned.forEach((geometry) => geometry.dispose());
-        decimationCache = { key, ...result };
-        exportDecimated.textContent = `Decimated: ${fmt(result.stats.verts)} verts · ${fmt(result.stats.tris)} tris`;
-      }
-      group = decimationCache.group;
-    } else {
-      group = buildExportGroup();
-    }
-
-    const base = exportScopeSelect.value === 'selection' ? 'sleek3d-selection' : 'sleek3d-model';
-    if (format === 'stl') {
-      download(`${base}.stl`, new STLExporter().parse(group), 'model/stl');
-    } else if (format === 'obj') {
-      download(`${base}.obj`, new OBJExporter().parse(group), 'text/plain');
-    } else if (format === 'glb') {
-      const result = await new Promise((resolve, reject) => {
-        new GLTFExporter().parse(group, resolve, reject, { binary: true });
-      });
-      download(`${base}.glb`, result, 'model/gltf-binary');
-    }
-  } catch (error) {
-    console.error('Export failed:', error);
-    exportDecimated.textContent = 'Export failed — see console.';
-  } finally {
-    setExportBusy(false);
-    exportScopeSelect.focus();
-  }
-}
-
-function onExport() {
-  openExportDialog();
-}
-
-document.getElementById('export-close')?.addEventListener('click', closeExportDialog);
-exportModal?.addEventListener('click', (event) => {
-  if (event.target === exportModal) closeExportDialog();
-});
-exportScopeSelect?.addEventListener('change', () => {
-  invalidateDecimation();
-  updateExportState();
-  if (Number(exportDecimate.value) > 0) schedulePreview();
-});
-exportDecimate?.addEventListener('input', () => {
-  exportDecimateValue.textContent = `${exportDecimate.value}%`;
-  invalidateDecimation();
-  if (Number(exportDecimate.value) > 0) schedulePreview();
-});
-exportFormatButtons.forEach((btn) => {
-  btn.addEventListener('click', () => downloadExport(btn.dataset.format));
-});
-// Runs after the focused control has handled the key (bubble phase), then keeps
-// scene shortcuts (undo, delete, tool keys…) from firing behind the dialog.
-exportDialog?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeExportDialog();
-  event.stopPropagation();
-});
-
 // ---- reset / snap -----------------------------------------------------------
 
 function onReset() {
@@ -2697,18 +2446,6 @@ function onReset() {
 function onSnap(value) {
   state.snap = value;
   transformControls.setTranslationSnap(value);
-}
-
-function download(filename, data, type = 'application/octet-stream') {
-  const blob = new Blob([data], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---- seeded demo ------------------------------------------------------------
@@ -2855,6 +2592,8 @@ ui.refresh();
 updateHistoryUI();
 ui.setClipboardState(false);
 helpTips = initTooltips();
+
+
 
 function animate() {
   requestAnimationFrame(animate);

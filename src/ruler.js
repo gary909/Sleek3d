@@ -4,7 +4,9 @@ import { GRID_STEPS, gridFamily, backgroundIsDark } from "./grid.js";
 // Tinkercad-style measuring ruler on the work plane: two tick strips running right
 // along the front edge (+X) and back along the left edge (-Z) from a draggable
 // corner. The round x plate at the corner removes it, the four-way plate on the
-// interior diagonal moves it.
+// interior diagonal moves it. The toolbar button that adds it and the drag
+// lifecycle live here too, so main.js only has to place the group and forward
+// pointer events.
 
 const PLANE_Y = 0.05; // sits just clear of the grid plane at y = 0.02
 const TAPE_WIDTH = 7; // strip thickness in world units (mm)
@@ -113,7 +115,7 @@ function bakeTape(tape, length, majorStep, minorStep, theme, side) {
   tape.texture.needsUpdate = true;
 }
 
-export function createRuler() {
+export function createRuler({ getSnap = () => 0, floorPoint = () => null } = {}) {
   const group = new THREE.Group();
   group.name = "work-ruler";
   group.visible = false;
@@ -189,7 +191,10 @@ export function createRuler() {
 
   applyLayout();
 
-  return {
+  // Drag state for the corner plate, set by dragStart/dragMove below.
+  let dragOffset = null;
+
+  const api = {
     group,
     get visible() {
       return group.visible === true;
@@ -200,6 +205,7 @@ export function createRuler() {
     setVisible(value) {
       group.visible = value === true;
       if (group.visible) applyLayout();
+      syncButton();
     },
     // Background colour, units and work-area size all feed the ruler.
     setSettings(settings) {
@@ -261,7 +267,54 @@ export function createRuler() {
       if (hits.some((hit) => hit.object === closeGrab)) return "ruler-close";
       return "ruler-move";
     },
+    // Pointer drag of the corner plate. Returns true when the press is ours, so
+    // the scene knows to stop looking for shapes.
+    dragStart(id, raycaster) {
+      if (id === "ruler-close") {
+        api.setVisible(false);
+        return true;
+      }
+      const point = raycaster ? floorPoint(raycaster, 0) : null;
+      if (!point) return false;
+      dragOffset = { x: point.x - state.origin.x, z: point.z - state.origin.z };
+      return true;
+    },
+    dragMove(raycaster) {
+      if (dragOffset === null || !raycaster) return;
+      const point = floorPoint(raycaster, 0);
+      if (!point) return;
+      let x = point.x - dragOffset.x;
+      let z = point.z - dragOffset.z;
+      const snap = getSnap();
+      if (snap > 0) {
+        x = Math.round(x / snap) * snap;
+        z = Math.round(z / snap) * snap;
+      }
+      api.setOrigin(x, z);
+    },
+    dragEnd() {
+      dragOffset = null;
+    },
   };
+
+  // ---- toolbar button ---------------------------------------------------------
+  const addButton = document.getElementById("add-ruler");
+
+  function syncButton() {
+    if (!addButton) return;
+    const on = group.visible === true;
+    addButton.classList.toggle("active", on);
+    addButton.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+
+  addButton?.addEventListener("click", () => {
+    const next = group.visible === false;
+    if (next) api.resetOrigin(); // start at the work-area corner, full length
+    api.setVisible(next);
+  });
+
+  syncButton(); // the ruler starts hidden
+  return api;
 }
 
 function roundedPath(ctx, x, y, w, h, r) {

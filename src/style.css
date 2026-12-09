@@ -2,10 +2,27 @@
   --panel-bg: rgba(255, 255, 255, 0.95);
   --border: #d0d7de;
   --muted: #57606a;
+  --fade: 160ms;      /* overlay fade in/out */
+  --fade-slow: 200ms; /* the full-screen tip layer eases a little longer */
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Shared fade for overlays that only need their opacity animated: hidden from
+   hit-testing and the accessibility tree once the fade-out ends, because
+   `visibility` is delayed by the same amount. Add `.show` to reveal. */
+.fade {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--fade) ease, visibility 0s linear var(--fade);
+}
+
+.fade.show {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s, 0s;
 }
 
 html,
@@ -338,6 +355,8 @@ section:first-child {
 #tooltip {
   position: fixed;
   z-index: 100;
+  min-width: 132px;
+  min-height: 30px;
   max-width: 240px;
   padding: 6px 10px;
   background: rgba(20, 24, 28, 0.95);
@@ -349,10 +368,16 @@ section:first-child {
   border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
   pointer-events: none;
+  /* Fades up into place on top of the shared `.fade` transition. `translate` is
+     animated rather than `transform`, because the anchor offset (above/below the
+     control) lives in the inline transform. */
+  translate: 0 6px;
+  transition: opacity var(--fade) ease, translate var(--fade) ease, visibility 0s linear var(--fade);
 }
 
-#tooltip[hidden] {
-  display: none;
+#tooltip.show {
+  translate: 0 0;
+  transition: opacity var(--fade) ease, translate var(--fade) ease, visibility 0s;
 }
 
 #tooltip .kbd {
@@ -375,18 +400,18 @@ section:first-child {
   inset: 0;
   z-index: 25;
   pointer-events: none;
-}
-
-#tip-layer[hidden] {
-  display: none;
+  /* Uses the shared `.fade` overlay rules, just a touch slower. */
+  --fade: var(--fade-slow);
 }
 
 .tip-chip {
   position: absolute;
+  min-width: 74px;
   max-width: 240px;
   padding: 4px 9px;
   font-size: 11px;
   line-height: 1.3;
+  text-align: center;
   white-space: nowrap;
   color: #fff;
   background: rgba(20, 24, 28, 0.9);
@@ -620,10 +645,13 @@ section:first-child {
   align-items: center;
   justify-content: center;
   z-index: 30;
+  /* Fades with the shared `.fade` overlay rules. While closed it also drops
+     `pointer-events`, so a stray click never lands on the invisible backdrop. */
+  pointer-events: none;
 }
 
-#settings-modal[hidden] {
-  display: none;
+#settings-modal.show {
+  pointer-events: auto;
 }
 
 #settings-dialog {
@@ -632,6 +660,14 @@ section:first-child {
   border-radius: 12px;
   width: 340px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  /* A small rise-and-settle to go with the backdrop fade. */
+  transform: translateY(-8px) scale(0.985);
+  transition: transform var(--fade) ease;
+  outline: none;
+}
+
+#settings-modal.show #settings-dialog {
+  transform: none;
 }
 
 #export-modal {
@@ -642,10 +678,12 @@ section:first-child {
   align-items: center;
   justify-content: center;
   z-index: 30;
+  /* Same fade treatment as the settings overlay. */
+  pointer-events: none;
 }
 
-#export-modal[hidden] {
-  display: none;
+#export-modal.show {
+  pointer-events: auto;
 }
 
 #export-dialog {
@@ -655,6 +693,14 @@ section:first-child {
   border-radius: 12px;
   width: 340px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  /* Matches the settings dialog's rise-and-settle. */
+  transform: translateY(-8px) scale(0.985);
+  transition: transform var(--fade) ease;
+  outline: none;
+}
+
+#export-modal.show #export-dialog {
+  transform: none;
 }
 
 .export-head {

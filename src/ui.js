@@ -467,6 +467,9 @@ export function createUI({
 export function createSettingsPanel({ settings, onUpdate }) {
   const btn = document.getElementById('settings-btn');
   const modal = document.getElementById('settings-modal');
+  const dialog = document.getElementById('settings-dialog');
+  // First interactive control, so opening the dialog can hand focus to it.
+  const firstField = dialog?.querySelector('button, input, select');
   const closeBtn = document.getElementById('s-close');
   const bgInput = document.getElementById('s-bg');
   const bgReset = document.getElementById('s-bg-reset');
@@ -511,15 +514,28 @@ export function createSettingsPanel({ settings, onUpdate }) {
     syncPresets();
   }
 
-  btn.addEventListener('click', () => {
+  const openModal = () => {
     sync();
-    modal.hidden = false;
-  });
-  closeBtn.addEventListener('click', () => {
-    modal.hidden = true;
-  });
+    modal.classList.add('show');
+    // Move focus into the dialog so it is announced and its keys are handled.
+    firstField?.focus();
+  };
+  const closeModal = () => {
+    modal.classList.remove('show');
+    btn.focus();
+  };
+
+  btn.addEventListener('click', openModal);
+  closeBtn.addEventListener('click', closeModal);
   modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.hidden = true;
+    if (e.target === modal) closeModal();
+  });
+
+  // Runs after Escape reaches the focused control, then keeps scene shortcuts
+  // (deselect, tool keys…) from firing behind the dialog.
+  modal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeModal();
+    event.stopPropagation();
   });
 
   bgInput.addEventListener('input', () => {
@@ -595,7 +611,7 @@ export function initTooltips() {
 
   const hide = () => {
     clearTimeout(timer);
-    tip.hidden = true;
+    tip.classList.remove('show');
   };
 
   const show = (el) => {
@@ -606,7 +622,6 @@ export function initTooltips() {
       kbd.textContent = el.dataset.key;
       tip.appendChild(kbd);
     }
-    tip.hidden = false;
 
     const r = el.getBoundingClientRect();
     const w = tip.offsetWidth;
@@ -626,13 +641,14 @@ export function initTooltips() {
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
     tip.style.transform = transform;
+    tip.classList.add('show');
   };
 
   const activate = (el) => {
     if (allShown) return; // every tip is already on screen
     current = el;
     clearTimeout(timer);
-    tip.hidden = true;
+    tip.classList.remove('show');
     timer = setTimeout(() => show(el), 1000);
   };
 
@@ -768,15 +784,15 @@ export function initTooltips() {
     allShown = true;
     current = null;
     hide();
-    tipLayer.hidden = false;
+    tipLayer.classList.add('show');
     buildAllTips();
   }
 
   function hideAllTips() {
     allShown = false;
     if (!tipLayer) return;
-    tipLayer.hidden = true;
-    tipLayer.textContent = '';
+    // Keep the chips in place so they can fade out; buildAllTips clears them next time.
+    tipLayer.classList.remove('show');
   }
 
   window.addEventListener('resize', () => {

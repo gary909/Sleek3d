@@ -47,10 +47,6 @@ function resolveId(id) {
   return TEXT_FONTS.some((font) => font.id === id) ? id : DEFAULT_TEXT_PARAMS.font;
 }
 
-export function hasFont(id) {
-  return ready.has(resolveId(id));
-}
-
 export function loadFont(id = DEFAULT_TEXT_PARAMS.font) {
   const key = resolveId(id);
   if (ready.has(key)) return Promise.resolve(ready.get(key));
