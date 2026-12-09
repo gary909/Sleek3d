@@ -310,6 +310,21 @@ section:first-child {
   font-size: 13px;
 }
 
+/* Section heading inside the dimensions block: the boolean operation, then one
+   heading per operand, so the two sets of rows read as separate groups. */
+#dimensions .dim-group-title {
+  margin: 10px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#dimensions .dim-group-title:first-child {
+  margin-top: 0;
+}
+
 /* The name never shrinks: the slider gives up its width first so longer labels
    like "Thickness" and "Segments" stay readable. */
 #dimensions .dim-row label {

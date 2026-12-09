@@ -2,6 +2,9 @@ import { SHAPE_DEFS } from './shapes.js';
 import { TEXT_PARAM_SPECS } from './text.js';
 import { getUnit, DEFAULT_SETTINGS, fromMm, toMm, formatLength } from './settings.js';
 
+// Heading shown above a boolean result's operand rows.
+const BOOLEAN_OP_LABELS = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect' };
+
 export function createUI({
   state,
   settings,
@@ -221,20 +224,58 @@ export function createUI({
   }
 
   function renderDimensions(object) {
+    dimContainer.innerHTML = '';
+    const params = (object && object.userData.params) || {};
+
+    // A parametric boolean keeps both operands' rows, one group each.
+    if (object && object.isMesh && object.userData.shapeType === 'boolean' && params.op) {
+      renderBooleanDimensions(params);
+      dimContainer.hidden = false;
+      return;
+    }
+
     // Text has its own rows (font, thickness, bevel, segments) rather than a
     // parametric SHAPE_DEFS entry.
     const isText = Boolean(object && object.isMesh && object.userData.shapeType === 'text');
     const def = object && object.isMesh ? SHAPE_DEFS[object.userData.shapeType] : null;
     const specs = isText ? TEXT_PARAM_SPECS : def ? def.params : null;
-    dimContainer.innerHTML = '';
     dimContainer.hidden = !specs;
     if (!specs) return;
 
-    const unit = getUnit(settings);
-    const current = { ...(object.userData.params || {}) };
     const isReference = object.userData.referenceImage === true;
-    const aspectLocked = isReference && object.userData.params?.aspect !== false;
-    const aspectRatio = Math.max(0.0001, object.userData.params?.ratio || 1);
+    buildParamRows(specs, { ...params }, {
+      onChange: (next) => onParamChange(next),
+      aspectLocked: isReference && params.aspect !== false,
+      aspectRatio: Math.max(0.0001, params.ratio || 1),
+    });
+  }
+
+  // A boolean result: one group of rows per operand, under the operation's name.
+  function renderBooleanDimensions(recipe) {
+    const title = document.createElement('div');
+    title.className = 'dim-group-title';
+    title.textContent = BOOLEAN_OP_LABELS[recipe.op] || 'Combined';
+    dimContainer.appendChild(title);
+
+    ['a', 'b'].forEach((key) => {
+      const entry = recipe[key];
+      const def = entry ? SHAPE_DEFS[entry.shapeType] : null;
+      if (!def) return;
+      const heading = document.createElement('div');
+      heading.className = 'dim-group-title';
+      heading.textContent = def.label || entry.shapeType;
+      dimContainer.appendChild(heading);
+      buildParamRows(def.params, { ...(entry.params || {}) }, {
+        onChange: (next) => onParamChange(next, key),
+      });
+    });
+  }
+
+  // One set of parameter rows. `onChange` receives the whole params object for the
+  // shape (or operand) being edited; a slider drag collapses into one undo step
+  // through onParamCommit.
+  function buildParamRows(specs, current, { onChange, aspectLocked = false, aspectRatio = 1 } = {}) {
+    const unit = getUnit(settings);
     const rows = {};
 
     const applyAspect = (changedKey) => {
@@ -266,7 +307,7 @@ export function createUI({
         select.value = current[spec.key];
         select.addEventListener('change', () => {
           current[spec.key] = select.value;
-          onParamChange({ ...current });
+          onChange({ ...current });
           onParamCommit();
         });
         selectRow.appendChild(selectLabel);
@@ -321,7 +362,7 @@ export function createUI({
         if (syncSlider) slider.value = toDisplay(next);
         if (syncField) field.value = format(next);
         applyAspect(spec.key);
-        onParamChange({ ...current });
+        onChange({ ...current });
       };
 
       const readField = () => {

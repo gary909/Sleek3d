@@ -72,11 +72,10 @@ function extractDrawnTriangles(geometry) {
   return clean;
 }
 
-// Geometry-level CSG subtraction, for shape factories that bake a boolean into
-// their own geometry (e.g. the dice pips). Unlike `booleanOperation` this works
-// on local-space geometries and returns raw geometry, leaving materials and
-// positioning to the caller.
-export function subtractGeometries(geometryA, geometryB) {
+// Geometry-level CSG in a shared local space. Used by shape factories that bake a
+// boolean into their own geometry (e.g. the dice pips), and by parametric
+// booleans that rebuild a result from its stored operand recipes.
+export function evaluateGeometries(geometryA, geometryB, operation = 'union') {
   const brushA = new Brush(geometryA.clone());
   const brushB = new Brush(geometryB.clone());
   ensureCSGAttributes(brushA.geometry);
@@ -84,14 +83,29 @@ export function subtractGeometries(geometryA, geometryB) {
   brushA.updateMatrixWorld(true);
   brushB.updateMatrixWorld(true);
 
-  const result = evaluator.evaluate(brushA, brushB, SUBTRACTION);
+  const result = evaluator.evaluate(brushA, brushB, OPERATIONS[operation] ?? ADDITION);
   const geometry = extractDrawnTriangles(result.geometry);
+
+  // Results get chained (combined again), so they must carry the attributes CSG
+  // requires and sensible normals for lighting.
+  geometry.computeVertexNormals();
+  if (!geometry.attributes.uv) {
+    const uv = new Float32Array(geometry.attributes.position.count * 2);
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
 
   result.geometry.dispose();
   brushA.geometry.dispose();
   brushB.geometry.dispose();
 
   return geometry;
+}
+
+// Geometry-level CSG subtraction (see evaluateGeometries).
+export function subtractGeometries(geometryA, geometryB) {
+  return evaluateGeometries(geometryA, geometryB, 'subtract');
 }
 
 // Re-center a (world-space) geometry so its pivot matches its visual center, and

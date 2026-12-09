@@ -16,7 +16,7 @@ import {
   HOME_TARGET,
 } from './scene.js';
 import { SHAPE_FACTORIES, SHAPE_DEFS, rebuildShapeGeometry, bakeScaleIntoParams } from './shapes.js';
-import { booleanOperation, combineGroupToMesh } from './booleans.js';
+import { booleanOperation, combineGroupToMesh, evaluateGeometries } from './booleans.js';
 import { createResizeFrame, updateResizeFrame, pickResizeHandle, setHoveredResizeHandle, setResizeFrameInk, showResizeMeasures, hideResizeMeasures, showRotationChip, hideRotationChip } from './resizeFrame.js';
 import { unionBounds, cornerPoints, cornerTarget, heightTarget, applyCornerScale, applyHeightScale, resetSnapshots, EDGE_HANDLES, edgeTarget } from './selectionResize.js';
 import { createRotationHandles, updateRotationHandles, pickRotationHandle, setHoveredRotationHandle, setRotationHandlesInk } from './rotationHandles.js';
@@ -1053,6 +1053,8 @@ function editableMesh(object) {
   // Text is editable through its own inspector rows (font, thickness, bevel,
   // segments) even though it has no parametric SHAPE_DEFS entry.
   if (object.userData.shapeType === "text") return object;
+  // A parametric boolean is editable through its operands' rows.
+  if (object.userData.shapeType === "boolean") return object.userData.params?.op ? object : null;
   return SHAPE_DEFS[object.userData.shapeType] ? object : null;
 }
 
@@ -1067,6 +1069,7 @@ function paramSpecsFor(mesh) {
 // Rebuild a shape after a parameter change. Text geometry needs its font, so it
 // rebuilds instantly when that font is cached and asynchronously otherwise.
 function rebuildShape(mesh, params) {
+  if (mesh.userData.shapeType === "boolean") return rebuildBoolean(mesh, params);
   if (mesh.userData.shapeType !== "text") return rebuildShapeGeometry(mesh, params);
   if (rebuildTextMeshSync(mesh, params)) return true;
   rebuildTextMesh(mesh, params).then(() => {
@@ -1077,19 +1080,27 @@ function rebuildShape(mesh, params) {
   return true;
 }
 
-function onParamChange(params) {
+function onParamChange(params, operandKey = null) {
   if (lockedSelection()) return;
   const mesh = editableMesh(state.selected[0]);
   if (!mesh) return;
   if (!resizeGesture || resizeGesture.mesh !== mesh) {
-    resizeGesture = { mesh, beforeParams: { ...mesh.userData.params } };
+    resizeGesture = { mesh, beforeParams: cloneParams(mesh.userData.params) };
   }
-  const specs = paramSpecsFor(mesh);
-  const next = { ...(mesh.userData.params || {}) };
-  if (specs) {
-    specs.forEach((spec) => {
-      if (params[spec.key] !== undefined) next[spec.key] = params[spec.key];
-    });
+  let next;
+  if (operandKey && mesh.userData.params?.op) {
+    // A boolean result: the edited values belong to one of its operands.
+    const current = mesh.userData.params;
+    next = cloneParams(current);
+    next[operandKey] = { ...current[operandKey], params: { ...params } };
+  } else {
+    const specs = paramSpecsFor(mesh);
+    next = { ...(mesh.userData.params || {}) };
+    if (specs) {
+      specs.forEach((spec) => {
+        if (params[spec.key] !== undefined) next[spec.key] = params[spec.key];
+      });
+    }
   }
   rebuildShape(mesh, next);
   updateMeasure();
@@ -1100,7 +1111,7 @@ function onParamCommit() {
   if (!resizeGesture) return;
   const { mesh, beforeParams } = resizeGesture;
   resizeGesture = null;
-  const afterParams = { ...mesh.userData.params };
+  const afterParams = cloneParams(mesh.userData.params);
   if (JSON.stringify(beforeParams) !== JSON.stringify(afterParams)) {
     history.push(commandReshape(mesh, beforeParams, afterParams));
     updateHistoryUI();
@@ -1295,6 +1306,85 @@ function onDelete() {
 
 // ---- booleans ---------------------------------------------------------------
 
+// ---- parametric booleans ----------------------------------------------------
+// A boolean result remembers the two shapes it was made from, so their parameters
+// (bevel, size, segments…) stay editable instead of being baked away. Operand
+// transforms are stored relative to the result, so moving or rotating the result
+// carries them along. Anything that cannot be rebuilt from parameters alone
+// (groups, text, earlier booleans) falls back to the old baked 'combined' mesh.
+
+const BOOLEAN_OPERAND_KEYS = ["a", "b"];
+
+// A rebuildable recipe for one operand, or null when its geometry can't be
+// regenerated from a shape type + params.
+function shapeRecipeOf(object, resultWorldInverse) {
+  if (!object || !object.isMesh) return null;
+  const type = object.userData.shapeType;
+  if (type === "text" || type === "boolean") return null;
+  if (!SHAPE_DEFS[type] || !object.userData.params) return null;
+  object.updateMatrixWorld(true);
+  const matrix = resultWorldInverse.clone().multiply(object.matrixWorld);
+  return { shapeType: type, params: { ...object.userData.params }, matrix: matrix.toArray() };
+}
+
+function booleanParamsFor(aOrig, bOrig, result, op) {
+  result.updateMatrixWorld(true);
+  const worldInverse = result.matrixWorld.clone().invert();
+  const a = shapeRecipeOf(aOrig, worldInverse);
+  const b = shapeRecipeOf(bOrig, worldInverse);
+  return a && b ? { op, a, b } : null;
+}
+
+// Deep copy of a params object, so an undo snapshot keeps its own values rather
+// than a live reference to a nested boolean recipe.
+function cloneParams(params) {
+  if (!params) return null;
+  if (!params.op) return { ...params };
+  const copy = { op: params.op };
+  BOOLEAN_OPERAND_KEYS.forEach((key) => {
+    const entry = params[key];
+    if (!entry) return;
+    copy[key] = {
+      shapeType: entry.shapeType,
+      params: { ...entry.params },
+      matrix: entry.matrix ? [...entry.matrix] : [],
+    };
+  });
+  return copy;
+}
+
+// One operand's geometry, built in the result's local space.
+function operandGeometry(entry) {
+  const def = SHAPE_DEFS[entry.shapeType];
+  if (!def) return null;
+  const fresh = def.factory({ ...entry.params });
+  fresh.updateMatrix();
+  const matrix = new THREE.Matrix4().fromArray(entry.matrix || []).multiply(fresh.matrix);
+  const geometry = fresh.geometry.clone();
+  geometry.applyMatrix4(matrix);
+  fresh.geometry.dispose();
+  fresh.material.dispose();
+  return geometry;
+}
+
+// Swap in a freshly evaluated geometry. The result's own transform is left alone:
+// operand matrices already carry their placement inside it.
+function rebuildBoolean(mesh, params) {
+  if (!params || !params.op || !params.a || !params.b) return false;
+  const geometryA = operandGeometry(params.a);
+  const geometryB = operandGeometry(params.b);
+  if (!geometryA || !geometryB) return false;
+
+  const geometry = evaluateGeometries(geometryA, geometryB, params.op);
+  geometryA.dispose();
+  geometryB.dispose();
+
+  mesh.geometry.dispose();
+  mesh.geometry = geometry;
+  mesh.userData.params = cloneParams(params);
+  return true;
+}
+
 function onBoolean(op) {
   if (lockedSelection()) return;
   if (state.selected.length !== 2) return;
@@ -1308,6 +1398,14 @@ function onBoolean(op) {
   if (!a || !b) return;
 
   const result = booleanOperation(a, b, op);
+
+  // Keep both operands' recipes while they are still plain editable shapes, so
+  // their parameters stay live in the inspector.
+  const recipe = booleanParamsFor(aOrig, bOrig, result, op);
+  if (recipe) {
+    result.userData.shapeType = "boolean";
+    result.userData.params = recipe;
+  }
 
   // Free temporary flattened meshes (their geometry is now baked into `result`).
   if (a !== aOrig) {
