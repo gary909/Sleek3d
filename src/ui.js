@@ -432,8 +432,6 @@ export function createUI({
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    const rotateHint = document.getElementById('rotate-hint');
-    if (rotateHint) rotateHint.hidden = !(visible === true && mode === 'rotate');
   }
 
   // Values arrive in mm and are shown in the current unit. A field that has focus

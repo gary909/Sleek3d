@@ -198,6 +198,11 @@ aside h2 {
   pointer-events: none;
 }
 
+/* The house glyph sits low in its line box; lift it a couple of pixels. */
+#home-view {
+  padding-bottom: 4px;
+}
+
 button {
   font: inherit;
   font-size: 13px;
@@ -588,6 +593,23 @@ section:first-child {
 
 #bottom-notices div[hidden] {
   display: none;
+}
+
+/* The rotate tip fades up while a curved arrow is dragged (or the rotate gizmo is
+   lit) and fades back down on release. `visibility` is delayed so it stays visible
+   for the fade-out and then stops taking part in hit-testing. */
+#rotate-hint {
+  opacity: 0;
+  transform: translateY(10px);
+  visibility: hidden;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms;
+}
+
+#rotate-hint.show {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s;
 }
 
 #settings-modal {

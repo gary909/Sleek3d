@@ -775,6 +775,18 @@ function onToggleLock() {
   updateHistoryUI();
 }
 
+// ---- bottom rotate tip ---------------------------------------------------------
+// Fades up while one of the curved arrows is being dragged (or while the rotate
+// gizmo is lit) and fades back down on release.
+const rotateHint = document.getElementById("rotate-hint");
+let rotateDragActive = false;
+
+function updateRotateHint() {
+  if (!rotateHint) return;
+  const gizmoRotating = gizmoVisible === true && gizmoMode === "rotate" && state.selected.length > 0;
+  rotateHint.classList.toggle("show", rotateDragActive || gizmoRotating);
+}
+
 function syncGizmo() {
   const target = state.selected[0] ?? null;
   // All three modes use the gizmo, including scale (its arms end in squares).
@@ -784,6 +796,7 @@ function syncGizmo() {
   } else {
     transformControls.detach();
   }
+  updateRotateHint();
 }
 
 function onSetMode(mode) {
@@ -1861,6 +1874,9 @@ function frameDragStart(id, raycaster, event) {
       startX: event ? event.clientX : 0,
       snapshots: state.selected.map((object) => ({ object, position: object.position.clone(), quaternion: object.quaternion.clone(), turnY: object.userData.turnY || 0, turnX: object.userData.turnX || 0, turnZ: object.userData.turnZ || 0 })),
     };
+    // Fade the "hold Shift" tip up for as long as the arrow is held.
+    rotateDragActive = true;
+    updateRotateHint();
   }
   transformControls.detach();
   showHandleRuler(id, box);
@@ -1950,6 +1966,9 @@ function frameDragEnd() {
   if (frameDrag === null) return;
   if (frameDrag.rotate) {
     rotationExpandedAxis = null;
+    // Let the tip fade back down now the arrow has been released.
+    rotateDragActive = false;
+    updateRotateHint();
     const { snapshots: rotateSnapshots, key, delta } = frameDrag.rotate;
     if (delta) {
       rotateSnapshots.forEach(({ object }) => {

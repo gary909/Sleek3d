@@ -42,12 +42,13 @@ function beveledTubeProfile(r, h, b) {
 }
 
 // Chamfered lathe profile for a pointed solid (cone/pyramid). The base rim is
-// beveled while the tip stays sharp.
+// beveled while the tip stays sharp. The full radius is reached at y = b, so the
+// finished solid still measures 2r across.
 function beveledConeProfile(r, h, b) {
   return [
     new THREE.Vector2(0, 0),
     new THREE.Vector2(r - b, 0),
-    new THREE.Vector2(r * (1 - b / h), b),
+    new THREE.Vector2(r, b),
     new THREE.Vector2(0, h),
   ];
 }
@@ -56,6 +57,40 @@ function beveledConeProfile(r, h, b) {
 // bevel grows (the caller insets the profile and depth by the bevel).
 function extrudeOptions(depth, b) {
   return { depth, bevelEnabled: b > 0, bevelSize: b, bevelThickness: b, bevelSegments: 3 };
+}
+
+// Bevels (mitred extruder corners) and lathe facets can push a solid a fraction of
+// a millimetre past its nominal size, which made the on-screen size disagree with
+// the inspector. Scaling the finished geometry to the intended outside size keeps
+// the two exactly in step. `uniform` lists axes that must share a scale factor, so
+// a polygon keeps its proportions.
+function fitGeometry(geometry, target, { ground = false, uniform = null } = {}) {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const sizeX = box.max.x - box.min.x;
+  const sizeY = box.max.y - box.min.y;
+  const sizeZ = box.max.z - box.min.z;
+  const ratio = (want, have) => (want > 0 && have > 1e-6 ? want / have : 1);
+  let sx = ratio(target.x, sizeX);
+  let sy = ratio(target.y, sizeY);
+  let sz = ratio(target.z, sizeZ);
+  if (uniform && uniform.length > 1) {
+    const factorOf = (axis) => (axis === "x" ? sx : axis === "y" ? sy : sz);
+    const f = Math.min(...uniform.map(factorOf));
+    uniform.forEach((axis) => {
+      if (axis === "x") sx = f;
+      else if (axis === "y") sy = f;
+      else sz = f;
+    });
+  }
+  if (Math.abs(sx - 1) > 1e-6 || Math.abs(sy - 1) > 1e-6 || Math.abs(sz - 1) > 1e-6) {
+    geometry.scale(sx, sy, sz);
+  }
+  geometry.computeBoundingBox();
+  if (ground) geometry.translate(0, -geometry.boundingBox.min.y, 0);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 // Closed annular cross-section for hollow solids (tube/ring): the profile walks
@@ -95,6 +130,7 @@ export function createCylinder({ r = 10, h = 20, sides = SEGMENTS, bevel = 0, co
   const geometry = b > 0
     ? new THREE.LatheGeometry(beveledTubeProfile(r, h, b), seg)
     : new THREE.CylinderGeometry(r, r, h, seg);
+  fitGeometry(geometry, { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, 'cylinder', { r, h, sides: seg, bevel });
   mesh.position.y = b > 0 ? 0 : h / 2;
   return mesh;
@@ -103,7 +139,8 @@ export function createCylinder({ r = 10, h = 20, sides = SEGMENTS, bevel = 0, co
 export function createSphere({ r = 10, steps = SEGMENTS, color = 0xf2b134 } = {}) {
   const seg = Math.max(3, Math.round(steps));
   const heightSeg = Math.max(2, Math.round((seg * 2) / 3));
-  const mesh = build(new THREE.SphereGeometry(r, seg, heightSeg), color, 'sphere', { r, steps: seg });
+  const geometry = fitGeometry(new THREE.SphereGeometry(r, seg, heightSeg), { x: r * 2, y: r * 2, z: r * 2 });
+  const mesh = build(geometry, color, 'sphere', { r, steps: seg });
   mesh.position.y = r;
   return mesh;
 }
@@ -114,6 +151,7 @@ export function createCone({ r = 10, h = 20, sides = SEGMENTS, bevel = 0, color 
   const geometry = b > 0
     ? new THREE.LatheGeometry(beveledConeProfile(r, h, b), seg)
     : new THREE.ConeGeometry(r, h, seg);
+  fitGeometry(geometry, { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, 'cone', { r, h, sides: seg, bevel });
   mesh.position.y = b > 0 ? 0 : h / 2;
   return mesh;
@@ -121,7 +159,8 @@ export function createCone({ r = 10, h = 20, sides = SEGMENTS, bevel = 0, color 
 
 export function createTorus({ r = 10, tube = 4, sides = SEGMENTS, color = 0x9b6dd6 } = {}) {
   const seg = Math.max(3, Math.round(sides));
-  const mesh = build(new THREE.TorusGeometry(r, tube, 24, seg), color, 'torus', { r, tube, sides: seg });
+  const geometry = fitGeometry(new THREE.TorusGeometry(r, tube, 24, seg), { x: (r + tube) * 2, y: tube * 2, z: (r + tube) * 2 });
+  const mesh = build(geometry, color, 'torus', { r, tube, sides: seg });
   mesh.position.y = r;
   return mesh;
 }
@@ -140,6 +179,8 @@ export function createWedge({ w = 20, h = 20, d = 20, bevel = 0, color = 0x5a9bd
   shape.closePath();
   const geometry = new THREE.ExtrudeGeometry(shape, extrudeOptions(sd, b));
   geometry.translate(-sw / 2, b, -sd / 2);
+  // The extruder's mitred bevel overshoots the nominal box, so fit it back.
+  fitGeometry(geometry, { x: w, y: h, z: d }, { ground: true });
   const mesh = build(geometry, color, 'wedge', { w, h, d, bevel });
   mesh.position.y = 0;
   return mesh;
@@ -152,6 +193,8 @@ export function createPyramid({ s = 20, h = 20, sides = 4, bevel = 0, color = 0x
     ? new THREE.LatheGeometry(beveledConeProfile(s, h, b), seg)
     : new THREE.ConeGeometry(s, h, seg);
   geometry.rotateY(Math.PI / seg);
+  // s is the width across the base, whatever the side count.
+  fitGeometry(geometry, { x: s, y: h, z: s });
   const mesh = build(geometry, color, 'pyramid', { s, h, sides: seg, bevel });
   mesh.position.y = b > 0 ? 0 : h / 2;
   return mesh;
@@ -160,7 +203,10 @@ export function createPyramid({ s = 20, h = 20, sides = 4, bevel = 0, color = 0x
 export function createHemisphere({ r = 10, steps = SEGMENTS, color = 0x4aa88a } = {}) {
   const seg = Math.max(3, Math.round(steps));
   const heightSeg = Math.max(2, Math.round(seg / 3));
-  const geometry = new THREE.SphereGeometry(r, seg, heightSeg, 0, Math.PI * 2, 0, Math.PI / 2);
+  const geometry = fitGeometry(
+    new THREE.SphereGeometry(r, seg, heightSeg, 0, Math.PI * 2, 0, Math.PI / 2),
+    { x: r * 2, y: r, z: r * 2 }
+  );
   const mesh = build(geometry, color, 'hemisphere', { r, steps: seg });
   mesh.position.y = 0;
   return mesh;
@@ -173,6 +219,8 @@ export function createPrism({ r = 10, h = 20, sides = 3, bevel = 0, color = 0x7d
     ? new THREE.LatheGeometry(beveledTubeProfile(r, h, b), seg)
     : new THREE.CylinderGeometry(r, r, h, seg);
   geometry.rotateY(Math.PI / 6);
+  // r is the width across the prism, so the facets can't shrink it.
+  fitGeometry(geometry, { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, 'prism', { r, h, sides: seg, bevel });
   mesh.position.y = b > 0 ? 0 : h / 2;
   return mesh;
@@ -201,12 +249,12 @@ export function createStar({ outer = 12, points = 5, d = 4, bevel = 0, color = 0
   const sd = Math.max(0.05, d - 2 * b);
   const geometry = new THREE.ExtrudeGeometry(starShape(o, inner, p), extrudeOptions(sd, b));
   geometry.translate(0, 0, -sd / 2);
-  // Sharp star points get a mitred bevel that overshoots the nominal radius, so
-  // ground the finished geometry rather than relying on the nominal outer size.
-  geometry.computeBoundingBox();
-  const base = geometry.boundingBox.min.y;
+  // Sharp star points get a mitred bevel that overshoots the nominal radius, so fit
+  // the finished geometry back to the intended size and ground it.
+  // The star lies in the XY plane and extrudes along Z, so X/Y are its footprint.
+  fitGeometry(geometry, { x: outer * 2, y: outer * 2, z: d }, { uniform: ["x", "y"], ground: true });
   const mesh = build(geometry, color, 'star', { outer, points: p, d, bevel });
-  mesh.position.y = -base;
+  mesh.position.y = 0;
   return mesh;
 }
 
@@ -227,6 +275,7 @@ export function createRoof({ w = 20, h = 12, d = 20, bevel = 0, color = 0xc9714a
   shape.closePath();
   const geometry = new THREE.ExtrudeGeometry(shape, extrudeOptions(sd, b));
   geometry.translate(0, b, -sd / 2);
+  fitGeometry(geometry, { x: w, y: h, z: d }, { ground: true });
   const mesh = build(geometry, color, 'roof', { w, h, d, bevel });
   mesh.position.y = 0;
   return mesh;
@@ -247,6 +296,7 @@ export function createRoundedRoof({ w = 20, h = 12, d = 20, bevel = 0, color = 0
   shape.closePath();
   const geometry = new THREE.ExtrudeGeometry(shape, extrudeOptions(sd, b));
   geometry.translate(0, b, -sd / 2);
+  fitGeometry(geometry, { x: w, y: h, z: d }, { ground: true });
   const mesh = build(geometry, color, 'roundedroof', { w, h, d, bevel });
   mesh.position.y = 0;
   return mesh;
@@ -255,7 +305,7 @@ export function createRoundedRoof({ w = 20, h = 12, d = 20, bevel = 0, color = 0
 // Hollow lathe body shared by the tube (tall pipe) and ring (flat washer).
 function hollowMesh({ type, r, wall, h, sides, color }) {
   const seg = Math.max(3, Math.round(sides));
-  const geometry = new THREE.LatheGeometry(annulusProfile(r, wall, h), seg);
+  const geometry = fitGeometry(new THREE.LatheGeometry(annulusProfile(r, wall, h), seg), { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, type, { r, wall, h, sides: seg });
   mesh.position.y = 0;
   return mesh;
@@ -338,7 +388,8 @@ function diceGeometry(s, b, seg) {
 export function createDice({ s = 20, bevel = 1.5, steps = 3, color = 0xe8e6e1 } = {}) {
   const b = clampBevel(bevel, s / 4);
   const seg = Math.max(1, Math.min(12, Math.round(steps || 3)));
-  const mesh = build(diceGeometry(s, b, seg).clone(), color, 'dice', { s, bevel, steps: seg });
+  const geometry = fitGeometry(diceGeometry(s, b, seg).clone(), { x: s, y: s, z: s });
+  const mesh = build(geometry, color, 'dice', { s, bevel, steps: seg });
   mesh.position.y = s / 2;
   return mesh;
 }
@@ -359,6 +410,7 @@ export function createDiamond({ r = 10, h = 16, sides = 8, color = 0x7fd4e8 } = 
   const geometry = lathe.toNonIndexed();
   lathe.dispose();
   geometry.computeVertexNormals();
+  fitGeometry(geometry, { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, 'diamond', { r, h, sides: seg });
   mesh.position.y = 0;
   return mesh;
@@ -373,7 +425,7 @@ export function createParaboloid({ r = 10, h = 20, sides = SEGMENTS, color = 0xe
     const t = i / steps; // 0 at the base, 1 at the apex
     profile.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - t)), h * t));
   }
-  const geometry = new THREE.LatheGeometry(profile, seg);
+  const geometry = fitGeometry(new THREE.LatheGeometry(profile, seg), { x: r * 2, y: h, z: r * 2 });
   const mesh = build(geometry, color, 'paraboloid', { r, h, sides: seg });
   mesh.position.y = 0;
   return mesh;
