@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CORNER_HANDLES, EDGE_HANDLES } from "./selectionResize.js";
+import { CHIP_PX_H, worldPerPixel } from "./screenScale.js";
 
 const HANDLE_PX = 11;
 const MID_HANDLE_PX = 8; // mid-edge handles are smaller than the corner squares
@@ -8,7 +9,6 @@ const BASE_COLOR = 0xffffff;
 const HOVER_COLOR = 0x4a90d9;
 const UP = new THREE.Vector3(0, 1, 0);
 const CHIP_H = 128; // chip canvas height in px; the width follows the text
-const CHIP_PX_H = 20; // chip box height in screen pixels, constant at any zoom
 const CHIP_GAP_PX = 7; // gap between a rod and its chip, in screen pixels
 const HEAD_PX = 10; // arrowhead length at each end of a dimension line
 const HEAD_RADIUS_PX = 4.5; // arrowhead half-width
@@ -26,15 +26,6 @@ function makeHandleTexture() {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
-}
-
-// World units per screen pixel at a given distance from the camera.
-function worldPerPixel(camera, distance, viewportHeight) {
-  if (camera.isOrthographicCamera) {
-    return ((camera.top - camera.bottom) / camera.zoom) / viewportHeight;
-  }
-  const fov = THREE.MathUtils.degToRad(camera.fov);
-  return (2 * distance * Math.tan(fov / 2)) / viewportHeight;
 }
 
 // One dimension readout: a thin rod spanning a single edge plus a label chip at

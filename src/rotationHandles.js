@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { worldPerPixel } from "./screenScale.js";
 
 const ARC_SPAN = Math.PI * 2; // full ring while a rotation drag is active
 const ARC_SPAN_COLLAPSED = Math.PI / 4; // narrow hook until pressed
@@ -40,15 +41,6 @@ const UP = new THREE.Vector3(0, 1, 0);
 const YAW_KEYS = [
   { key: "s", angle: -Math.PI / 2 },
 ];
-
-function worldPerPixel(camera, distance, viewportHeight) {
-  if (camera.isOrthographicCamera) {
-    return ((camera.top - camera.bottom) / camera.zoom) / viewportHeight;
-  }
-  const fov = THREE.MathUtils.degToRad(camera.fov);
-  return (2 * distance * Math.tan(fov / 2)) / viewportHeight;
-}
-
 
 // One curved arrow: a thin torus arc plus a cone head, both flat in local XY.
 function makeArc() {

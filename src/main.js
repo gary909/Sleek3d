@@ -32,6 +32,7 @@ import { updateGrid, updateGridLod, gridFamily, controlInk, IMPERIAL_GRID_SIZE }
 import { processImageFile, applyReferenceMaterial } from './reference.js';
 import { loadSettings, saveSettings, getUnit, formatLength, SNAP_VALUES, snapLabel } from './settings.js';
 import { createExporter } from './exporter.js';
+import { CHIP_PX_H, worldPerPixel } from './screenScale.js';
 
 const container = document.getElementById('app');
 
@@ -225,8 +226,8 @@ for (let i = 0; i < 3; i++) {
 }
 
 const rulerCanvas = document.createElement('canvas');
-rulerCanvas.width = 320;
-rulerCanvas.height = 96;
+rulerCanvas.width = 384; // same proportions as the resize-frame readout chips
+rulerCanvas.height = 128;
 const rulerCtx = rulerCanvas.getContext('2d');
 const rulerTexture = new THREE.CanvasTexture(rulerCanvas);
 rulerTexture.minFilter = THREE.LinearFilter;
@@ -1536,13 +1537,6 @@ function roundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-
-// The measurement label and ruler chip scale with the work area so they stay
-// legible now that the default bed is 20 cm rather than 40 mm.
-function labelWorldHeight() {
-  const max = Math.max(settings.gridWidth, settings.gridLength);
-  return Math.max(1, max * 0.04);
-}
 // Live measurement label, attached above the selected object (billboard sprite).
 // Fixed-width fields + a fixed number of lines so the label never changes size.
 // W/D/H and X/Y/Z of the selection, shown in the inspector Size & Position block.
@@ -2155,31 +2149,34 @@ function endBodyDrag() {
   scheduleSave();
 }
 
-// Draw the readout value into the ruler's chip texture.
+// Draw the readout value into the ruler's chip, styled exactly like the
+// resize-frame chips: same canvas proportions, font, corner radius and colour.
 function drawRulerText(text) {
   const ctx = rulerCtx;
   const w = rulerCanvas.width;
   const h = rulerCanvas.height;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(20, 24, 28, 0.9)';
-  roundedRect(ctx, 4, 4, w - 8, h - 8, 22);
-  ctx.fill();
+  const fontFor = (px) => `bold ${px}px ui-monospace, Menlo, Consolas, monospace`;
 
   // Auto-fit the font so long readouts never overflow the chip.
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  let size = 56;
-  while (size > 22) {
-    ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`;
-    if (ctx.measureText(text).width <= w - 28) break;
-    size -= 2;
+  let px = 64;
+  ctx.font = fontFor(px);
+  while (ctx.measureText(text).width > w - 56 && px > 18) {
+    px -= 4;
+    ctx.font = fontFor(px);
   }
 
-  ctx.fillStyle = '#ffb300';
-  ctx.fillText(text, w / 2, h / 2);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(20, 24, 28, 0.9)';
+  roundedRect(ctx, 4, 4, w - 8, h - 8, 30);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, h / 2 + 2);
   rulerTexture.needsUpdate = true;
 }
 
+// Keep the chip a constant size on screen, like the other readouts.
 function setChipSize(worldHeight) {
   rulerSprite.scale.set(worldHeight * (rulerCanvas.width / rulerCanvas.height), worldHeight, 1);
 }
@@ -2264,7 +2261,7 @@ function updateMoveRuler(object) {
   // Distance chip, offset to the side + up so it doesn't crowd the object.
   const chip = mid.clone().addScaledVector(tickDir, 0.9).addScaledVector(UP, 0.4);
   rulerSprite.position.copy(chip);
-  setChipSize(labelWorldHeight() * 0.75);
+  setChipSize(CHIP_PX_H * worldPerPixel(camera, camera.position.distanceTo(chip), renderer.domElement.clientHeight));
 
   drawRulerText(formatLength(len, settings) + ' ' + getUnit(settings));
   rulerGroup.visible = true;
@@ -2318,7 +2315,7 @@ function updateRotateRuler(object) {
   const midDir = new THREE.Vector3().copy(ref).applyAxisAngle(axis, angle / 2);
   const chip = center.clone().addScaledVector(midDir, radius + 0.9).addScaledVector(UP, 0.4);
   rulerSprite.position.copy(chip);
-  setChipSize(labelWorldHeight() * 0.75);
+  setChipSize(CHIP_PX_H * worldPerPixel(camera, camera.position.distanceTo(chip), renderer.domElement.clientHeight));
 
   drawRulerText(THREE.MathUtils.radToDeg(angle).toFixed(2) + '\u00b0');
   rulerGroup.visible = true;
@@ -2369,7 +2366,7 @@ function updateScaleRuler(object) {
   const center = current.getCenter(new THREE.Vector3());
   const chip = center.clone().add(new THREE.Vector3((current.max.x - current.min.x) / 2 + 0.9, 0, 0));
   rulerSprite.position.copy(chip);
-  setChipSize(labelWorldHeight() * 0.75);
+  setChipSize(CHIP_PX_H * worldPerPixel(camera, camera.position.distanceTo(chip), renderer.domElement.clientHeight));
 
   drawRulerText(text);
   rulerGroup.visible = true;

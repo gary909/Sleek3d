@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GRID_STEPS, gridFamily, backgroundIsDark } from "./grid.js";
+import { worldPerPixel } from "./screenScale.js";
 
 // Tinkercad-style measuring ruler on the work plane: two tick strips running right
 // along the front edge (+X) and back along the left edge (-Z) from a draggable
@@ -18,12 +19,6 @@ const MOVE_HOVER = "#4a90d9"; // same accent the rotation handles use
 const CLOSE_HOVER = "#e05555"; // red, so delete never reads as move
 const START_INSET_MM = 20; // new rulers start this far in from the corner, clear of
 // the "Sleek 3D" label that sits there
-
-function worldPerPixel(camera, distance, viewportHeight) {
-  if (camera.isOrthographicCamera) return ((camera.top - camera.bottom) / camera.zoom) / viewportHeight;
-  const fov = THREE.MathUtils.degToRad(camera.fov);
-  return (2 * distance * Math.tan(fov / 2)) / viewportHeight;
-}
 
 // Ink that stays legible over any work-plane colour: a translucent fill plus an
 // outline, so the ruler reads on dark and light themes.
