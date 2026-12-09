@@ -1024,7 +1024,8 @@ function onColor(hex) {
   const value = new THREE.Color(hex).getHex();
   const meshes = state.selected.flatMap(getMeshes);
   if (!colorBefore) {
-    colorBefore = new Map(meshes.map((m) => [m, m.material.color.getHex()]));
+    // A hole's material carries the red cutter tint; the real colour is _prevColor.
+    colorBefore = new Map(meshes.map((m) => [m, m.userData._prevColor ?? m.material.color.getHex()]));
   }
   meshes.forEach((m) => setColor(m, value));
 }
@@ -1033,7 +1034,7 @@ function onColorCommit() {
   if (!colorBefore) return;
   const meshes = [...colorBefore.keys()];
   const before = meshes.map((m) => colorBefore.get(m));
-  const after = meshes.map((m) => m.material.color.getHex());
+  const after = meshes.map((m) => m.userData._prevColor ?? m.material.color.getHex());
   colorBefore = null;
 
   if (meshes.some((m, i) => before[i] !== after[i])) {
@@ -2592,8 +2593,6 @@ ui.refresh();
 updateHistoryUI();
 ui.setClipboardState(false);
 helpTips = initTooltips();
-
-
 
 function animate() {
   requestAnimationFrame(animate);

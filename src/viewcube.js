@@ -48,7 +48,9 @@ export function createViewCube({ mount, getCamera, controls, onFaceView, cancelT
 
   const scene = new THREE.Scene();
   const cubeCamera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-  cubeCamera.position.set(0, 0, 3.1);
+  // 3.3 rather than 3.1 leaves a little air around the cube: it draws about 6%
+  // smaller and its bottom corner stops touching the edge of the canvas.
+  cubeCamera.position.set(0, 0, 3.3);
   cubeCamera.lookAt(0, 0, 0);
   const group = new THREE.Group();
   scene.add(group);
