@@ -39,6 +39,7 @@ export function createInteraction({
   onRulerDragStart,
   onRulerDragMove,
   onRulerDragEnd,
+  pickPreferred,
 }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
@@ -78,6 +79,13 @@ export function createInteraction({
 
   function pick(event) {
     updatePointer(event);
+    // A just-created shape is drawn over everything, so it must also be what a
+    // press picks up — even where it sits inside another shape.
+    const preferred = pickPreferred ? pickPreferred() : null;
+    if (preferred && preferred.length) {
+      const near = raycaster.intersectObjects(preferred, true);
+      if (near.length) return topLevelOf(near[0].object);
+    }
     const hits = raycaster.intersectObjects(state.shapes, true);
     return hits.length ? topLevelOf(hits[0].object) : null;
   }

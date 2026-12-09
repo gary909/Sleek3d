@@ -539,6 +539,9 @@ const interaction = createInteraction({
   onRulerDragStart: ruler.dragStart,
   onRulerDragMove: ruler.dragMove,
   onRulerDragEnd: ruler.dragEnd,
+  // A shape that was just created is drawn on top, so pressing it should grab it
+  // rather than whatever it happens to be sitting inside.
+  pickPreferred: () => freshObjects,
 });
 
 transformControls.addEventListener('dragging-changed', (event) => {
