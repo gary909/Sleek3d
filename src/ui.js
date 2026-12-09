@@ -2,42 +2,6 @@ import { SHAPE_DEFS } from './shapes.js';
 import { TEXT_PARAM_SPECS } from './text.js';
 import { getUnit, DEFAULT_SETTINGS, fromMm, toMm, formatLength } from './settings.js';
 
-// Object colours offered as one-click swatches; the custom picker beside them
-// covers everything else.
-const COLOR_PRESETS = [
-  { hex: '#e05555', name: 'Red' },
-  { hex: '#e8894a', name: 'Orange' },
-  { hex: '#f2c94c', name: 'Amber' },
-  { hex: '#5aa469', name: 'Green' },
-  { hex: '#4aaca8', name: 'Teal' },
-  { hex: '#4a90d9', name: 'Blue' },
-  { hex: '#5d6cc0', name: 'Indigo' },
-  { hex: '#9a6ac9', name: 'Purple' },
-  { hex: '#d86fa8', name: 'Pink' },
-  { hex: '#8a6a52', name: 'Brown' },
-  { hex: '#8f959c', name: 'Grey' },
-  { hex: '#f2f4f6', name: 'White' },
-];
-
-const DEFAULT_COLOR = '#4a90d9';
-
-// Accepts `#rgb` and `#rrggbb`, with or without the leading `#`.
-function normaliseHex(text) {
-  const raw = String(text).trim().replace(/^#/, '');
-  if (/^[0-9a-f]{3}$/i.test(raw)) {
-    return '#' + raw.split('').map((c) => c + c).join('').toLowerCase();
-  }
-  if (/^[0-9a-f]{6}$/i.test(raw)) return '#' + raw.toLowerCase();
-  return null;
-}
-
-// A hole's material is tinted red for the cutter look; the real colour is kept in
-// `_prevColor` (the same source save.js uses).
-function objectColorHex(mesh) {
-  const value = mesh.userData._prevColor ?? mesh.material.color.getHex();
-  return '#' + value.toString(16).padStart(6, '0');
-}
-
 export function createUI({
   state,
   settings,
@@ -76,8 +40,6 @@ export function createUI({
   const inspectorName = document.getElementById('inspector-name');
   const scaleInput = document.getElementById('scale');
   const colorInput = document.getElementById('color');
-  const colorHex = document.getElementById('color-hex');
-  const colorGrid = document.getElementById('color-presets');
   const holeInput = document.getElementById('hole');
   const transparentInput = document.getElementById('transparent');
   const snapSelect = document.getElementById('snap');
@@ -146,88 +108,8 @@ export function createUI({
 
   scaleInput.addEventListener('input', () => onScale(Number(scaleInput.value)));
   scaleInput.addEventListener('change', onScaleCommit);
-  colorInput.addEventListener('input', () => {
-    onColor(colorInput.value);
-    syncColorSwatches(colorInput.value);
-    if (colorHex) colorHex.value = colorInput.value;
-  });
+  colorInput.addEventListener('input', () => onColor(colorInput.value));
   colorInput.addEventListener('change', onColorCommit);
-
-  // ---- colour picker: preset swatches + hex field ---------------------------
-  const colorSwatches = [];
-  if (colorGrid) {
-    COLOR_PRESETS.forEach(({ hex, name }) => {
-      const swatch = document.createElement('button');
-      swatch.type = 'button';
-      swatch.className = 'color-swatch';
-      swatch.dataset.color = hex;
-      swatch.style.background = hex;
-      swatch.dataset.tip = name;
-      swatch.setAttribute('aria-label', name);
-      swatch.setAttribute('aria-pressed', 'false');
-      swatch.addEventListener('click', () => {
-        applyColor(hex); // one undo step per swatch, and any open gesture is closed
-      });
-      colorGrid.appendChild(swatch);
-      colorSwatches.push(swatch);
-    });
-  }
-
-  function syncColorSwatches(hex) {
-    const target = hex ? hex.toLowerCase() : null;
-    colorSwatches.forEach((swatch) => {
-      const on = swatch.dataset.color === target;
-      swatch.classList.toggle('active', on);
-      swatch.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-  }
-
-  // Keep the well, the hex field and the palette all showing the same colour.
-  function showColor(hex) {
-    colorInput.value = hex;
-    if (colorHex) colorHex.value = hex;
-    syncColorSwatches(hex);
-  }
-
-  // Apply a colour as one undo step. Flushing first means a gesture left open by
-  // the native picker (cancelled with Esc, say) can't swallow this change.
-  function applyColor(hex) {
-    onColorCommit();
-    onColor(hex);
-    onColorCommit();
-    showColor(hex);
-  }
-
-  if (colorHex) {
-    colorHex.addEventListener('input', () => {
-      const hex = normaliseHex(colorHex.value);
-      if (!hex) return; // an unfinished value is not applied
-      onColor(hex);
-      colorInput.value = hex;
-      syncColorSwatches(hex);
-    });
-    colorHex.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      colorHex.blur(); // blurring runs the commit below
-    });
-    // Commit on change *and* blur: a text change that never fired `change` would
-    // otherwise leave the undo gesture open.
-    const commitHexColor = () => {
-      const hex = normaliseHex(colorHex.value);
-      if (hex) {
-        applyColor(hex);
-        return;
-      }
-      // Not a colour at all: keep what was applied and put the text back.
-      onColorCommit();
-      colorHex.value = colorInput.value || DEFAULT_COLOR;
-      syncColorSwatches(colorHex.value);
-    };
-    colorHex.addEventListener('change', commitHexColor);
-    colorHex.addEventListener('blur', commitHexColor);
-  }
-
   holeInput.addEventListener('change', () => onToggleHole(holeInput.checked));
   transparentInput.addEventListener('change', () => onToggleTransparent(transparentInput.checked));
   deleteBtn.addEventListener('click', onDelete);
@@ -536,11 +418,10 @@ export function createUI({
     if (primary) {
       const mesh = firstMesh(primary);
       scaleInput.value = String(primary.scale.x);
-      const hex = mesh ? objectColorHex(mesh) : DEFAULT_COLOR;
-      colorInput.value = hex;
-      // The hex field is left alone while it is being typed into.
-      if (colorHex && document.activeElement !== colorHex) colorHex.value = hex;
-      syncColorSwatches(hex);
+      // A hole's material is tinted red for the cutter look; its real colour is
+      // kept in _prevColor (the same source save.js uses).
+      const colorHex = mesh ? mesh.userData._prevColor ?? mesh.material.color.getHex() : 0x4a90d9;
+      colorInput.value = '#' + colorHex.toString(16).padStart(6, '0');
       holeInput.checked = mesh ? !mesh.userData.solid : false;
       transparentInput.checked = mesh ? mesh.userData.transparent === true : false;
     }
