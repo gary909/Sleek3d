@@ -173,6 +173,20 @@ result geometry, and returns a fresh mesh. Swapping the CSG backend (e.g. to
 [`manifold-3d`](https://www.npmjs.com/package/manifold-3d) for more robust results on
 complex geometry) only requires editing that one file.
 
+## Publishing
+
+The app is a static build, so it publishes straight to GitHub Pages via
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
+
+1. In the repository, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+2. Push to `main` — the workflow installs, lints, builds and deploys `dist/`.
+   The site appears at `https://<user>.github.io/<repo>/`.
+
+`vite.config.js` sets `base: './'`, so every asset URL (including the typeface
+files in `public/fonts`) is relative and the same build works at a domain root,
+under a repository subpath, or on a custom domain. `npm run dev` / `npm run
+preview` are unchanged; `npm run build` writes `dist/`, which stays gitignored.
+
 ## Roadmap
 
 The core feature set is complete. Possible future ideas:

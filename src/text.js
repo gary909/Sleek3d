@@ -52,7 +52,7 @@ export function loadFont(id = DEFAULT_TEXT_PARAMS.font) {
   if (ready.has(key)) return Promise.resolve(ready.get(key));
   if (!pending.has(key)) {
     const request = new FontLoader()
-      .loadAsync(`/fonts/${key}.typeface.json`)
+      .loadAsync(`${import.meta.env.BASE_URL}fonts/${key}.typeface.json`)
       .then((font) => {
         ready.set(key, font);
         return font;
